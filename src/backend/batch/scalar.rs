@@ -18,16 +18,6 @@ pub(super) unsafe fn splat(x: u64) -> V {
 }
 
 #[inline(always)]
-pub(super) unsafe fn set(words: [u64; LANES]) -> V {
-    words[0]
-}
-
-#[inline(always)]
-pub(super) unsafe fn get(v: V) -> [u64; LANES] {
-    [v]
-}
-
-#[inline(always)]
 pub(super) unsafe fn xor(a: V, b: V) -> V {
     a ^ b
 }

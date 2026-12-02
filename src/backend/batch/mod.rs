@@ -4,7 +4,11 @@
 //! so one Keccak-f[1600] pass on the vectors permutes all states together.
 
 use super::{tail, word, RC};
-use core::{array, mem::MaybeUninit, ptr};
+use core::{
+    array,
+    mem::{transmute, MaybeUninit},
+    ptr,
+};
 use digest::{typenum::Unsigned, Output, OutputSizeUser};
 use simd::*;
 
@@ -31,8 +35,6 @@ pub(crate) const BATCH_LANES: usize = LANES;
 
 /// The largest rate in 64-bit words, used by Keccak-224.
 const MAX_RATE_WORDS: usize = 18;
-
-static ZERO_BLOCK: [u64; MAX_RATE_WORDS] = [0; MAX_RATE_WORDS];
 
 #[inline]
 pub(crate) fn digest_batch<H: OutputSizeUser, const RATE: usize, const PAD: u8, T: AsRef<[u8]>>(
@@ -153,11 +155,10 @@ unsafe fn digest_lanes_dyn<H: OutputSizeUser, const RATE: usize, const PAD: u8>(
         let rows = array::from_fn(|lane| {
             if step + 1 < blocks[lane] {
                 inputs[lane].as_ptr().add(step * RATE).cast()
-            } else if step + 1 == blocks[lane] {
-                last[lane].as_ptr()
             } else {
-                // Messages that already finished absorb zeros; their digests are taken.
-                ZERO_BLOCK.as_ptr()
+                // Messages that already finished absorb their last block again; their digests are
+                // taken.
+                last[lane].as_ptr()
             }
         });
         absorb::<RATE>(&mut state, rows);
@@ -217,6 +218,16 @@ unsafe fn squeeze<H: OutputSizeUser, const RATE: usize>(
             }
         });
     }
+}
+
+#[inline(always)]
+unsafe fn set(words: [u64; LANES]) -> V {
+    transmute(words)
+}
+
+#[inline(always)]
+unsafe fn get(v: V) -> [u64; LANES] {
+    transmute(v)
 }
 
 #[inline(always)]

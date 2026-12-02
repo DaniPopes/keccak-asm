@@ -1,6 +1,6 @@
 //! Two Keccak states, one per 64-bit lane of a NEON register.
 
-use core::{arch::aarch64::*, mem::transmute};
+use core::arch::aarch64::*;
 
 pub(super) const LANES: usize = 2;
 
@@ -14,16 +14,6 @@ pub(super) unsafe fn zero() -> V {
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     vdupq_n_u64(x)
-}
-
-#[inline(always)]
-pub(super) unsafe fn set(words: [u64; LANES]) -> V {
-    transmute(words)
-}
-
-#[inline(always)]
-pub(super) unsafe fn get(v: V) -> [u64; LANES] {
-    transmute(v)
 }
 
 #[inline(always)]

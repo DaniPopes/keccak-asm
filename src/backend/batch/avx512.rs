@@ -1,6 +1,6 @@
 //! Eight Keccak states, one per 64-bit lane of a ZMM register.
 
-use core::{arch::x86_64::*, mem::transmute};
+use core::arch::x86_64::*;
 
 pub(super) const LANES: usize = 8;
 
@@ -14,16 +14,6 @@ pub(super) unsafe fn zero() -> V {
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     _mm512_set1_epi64(x as i64)
-}
-
-#[inline(always)]
-pub(super) unsafe fn set(words: [u64; LANES]) -> V {
-    transmute(words)
-}
-
-#[inline(always)]
-pub(super) unsafe fn get(v: V) -> [u64; LANES] {
-    transmute(v)
 }
 
 #[inline(always)]
