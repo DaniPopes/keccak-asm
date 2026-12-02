@@ -95,6 +95,11 @@ macro_rules! impl_sha3 {
             /// up to [`BATCH_LANES`](Self::BATCH_LANES) inputs at once, one per SIMD vector lane.
             /// Inputs may have any length. A group of inputs takes as many permutations as its
             /// longest input needs, so inputs of similar length make the best use of the lanes.
+            ///
+            /// Each group takes up to `BATCH_LANES` items from `inputs`, holds them at once, and
+            /// reads all their bytes before `f` sees any of them. So `f` must not change what a
+            /// later input's bytes are, and large owned items cost `BATCH_LANES` times their size
+            /// in stack space.
             #[inline]
             pub fn digest_batch<T: AsRef<[u8]>>(
                 inputs: impl IntoIterator<Item = T>,

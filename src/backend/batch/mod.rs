@@ -58,28 +58,30 @@ pub(crate) fn digest_batch<H: OutputSizeUser, const RATE: usize, const PAD: u8, 
             count += 1;
         }
 
-        if count <= 1 {
-            // A vector pass costs a little more than hashing one message alone.
-            if let Some(item) = items.into_iter().next().flatten() {
+        match count {
+            0 => return,
+            1 => {
+                // A vector pass costs a little more than hashing one message alone.
+                let item = unsafe { items[0].take().unwrap_unchecked() };
                 let digest = unsafe { super::digest::<H, RATE, PAD>(item.as_ref()) };
                 f(item, digest);
             }
-            return;
-        }
-
-        let mut outputs = [const { MaybeUninit::<Output<H>>::uninit() }; LANES];
-        {
-            let first = unsafe { items[0].as_ref().unwrap_unchecked().as_ref() };
-            // Unused lanes repeat the first input so that equal lengths keep the fixed-length path.
-            let slices = array::from_fn(|i| items[i].as_ref().map_or(first, AsRef::as_ref));
-            unsafe { digest_lanes::<H, RATE, PAD>(&slices, &mut outputs) };
-        }
-        for (item, output) in items.into_iter().zip(outputs).take(count) {
-            unsafe { f(item.unwrap_unchecked(), output.assume_init()) };
-        }
-
-        if count < LANES {
-            return;
+            _ => {
+                let mut outputs = [const { MaybeUninit::<Output<H>>::uninit() }; LANES];
+                {
+                    let first = unsafe { items[0].as_ref().unwrap_unchecked().as_ref() };
+                    // Unused lanes repeat the first input so that equal lengths keep the
+                    // fixed-length path.
+                    let slices = array::from_fn(|i| match &items[i] {
+                        Some(item) if i > 0 => item.as_ref(),
+                        _ => first,
+                    });
+                    unsafe { digest_lanes::<H, RATE, PAD>(&slices, &mut outputs) };
+                }
+                for (item, output) in items.iter_mut().zip(&outputs).take(count) {
+                    unsafe { f(item.take().unwrap_unchecked(), output.assume_init_read()) };
+                }
+            }
         }
     }
 }

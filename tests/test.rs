@@ -247,6 +247,21 @@ fn digest_batch_matches_references() {
         i += 1;
     });
     assert_eq!(i, owned.len());
+
+    // Inputs that the callback queues are hashed too, even after a short group.
+    let queue = core::cell::RefCell::new(std::vec![0u8]);
+    let mut hashed = std::vec::Vec::new();
+    keccak_asm::Keccak256::digest_batch(
+        core::iter::from_fn(|| queue.borrow_mut().pop().map(|n| [n])),
+        |[n], digest| {
+            assert_eq!(digest, sha3::Keccak256::digest([n]));
+            hashed.push(n);
+            if n < 20 {
+                queue.borrow_mut().push(n + 1);
+            }
+        },
+    );
+    assert_eq!(hashed, (0..=20).collect::<std::vec::Vec<_>>());
 }
 
 fn check_batch(inputs: &[&[u8]]) {
