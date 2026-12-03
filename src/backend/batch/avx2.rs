@@ -6,6 +6,10 @@ pub(super) const LANES: usize = 4;
 
 pub(super) type V = __m256i;
 
+/// Accumulates the next round's column parities as chi produces each row, instead of
+/// re-reading all 25 state words: with 16 registers, most of them are spilled.
+pub(super) const CARRY_PARITY: bool = true;
+
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     _mm256_set1_epi64x(x as i64)

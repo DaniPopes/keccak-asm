@@ -6,6 +6,8 @@ pub(super) const LANES: usize = 8;
 
 pub(super) type V = __m512i;
 
+pub(super) const CARRY_PARITY: bool = false;
+
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     _mm512_set1_epi64(x as i64)

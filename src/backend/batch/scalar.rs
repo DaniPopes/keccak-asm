@@ -7,6 +7,8 @@ pub(super) const LANES: usize = 1;
 
 pub(super) type V = u64;
 
+pub(super) const CARRY_PARITY: bool = false;
+
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     x

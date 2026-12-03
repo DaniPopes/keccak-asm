@@ -6,6 +6,8 @@ pub(super) const LANES: usize = 2;
 
 pub(super) type V = uint64x2_t;
 
+pub(super) const CARRY_PARITY: bool = false;
+
 #[inline(always)]
 pub(super) unsafe fn splat(x: u64) -> V {
     vdupq_n_u64(x)
