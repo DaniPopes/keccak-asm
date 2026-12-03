@@ -125,7 +125,12 @@ unsafe fn digest_lanes_dyn<H: OutputSizeUser, const RATE: usize, const PAD: u8, 
     let mut state = array::from_fn(|i| if i < RATE / 8 { block.cols[i] } else { set([0; LANES]) });
     let mut done = block.done;
     loop {
-        permute(&mut state);
+        // When no lane continues its message, only the digest words are read again.
+        if lanes.msg == [usize::MAX; LANES] {
+            permute_out::<H>(&mut state);
+        } else {
+            permute(&mut state);
+        }
         if done != [ptr::null_mut(); LANES] {
             squeeze::<H>(&state, done);
         }
@@ -366,21 +371,43 @@ unsafe fn get(v: V) -> [u64; LANES] {
 
 #[inline(always)]
 unsafe fn permute(a: &mut [V; 25]) {
+    permute_rows::<5>(a)
+}
+
+/// Runs Keccak-f[1600], computing only the digest words of `H` in the last round.
+#[inline(always)]
+unsafe fn permute_out<H: OutputSizeUser>(a: &mut [V; 25]) {
+    match H::OutputSize::USIZE.div_ceil(40) {
+        1 => permute_rows::<1>(a),
+        2 => permute_rows::<2>(a),
+        _ => permute(a),
+    }
+}
+
+/// Runs Keccak-f[1600], but computes only the first `ROWS` rows of the last round, enough for
+/// the digest words that a squeeze reads.
+#[inline(always)]
+unsafe fn permute_rows<const ROWS: usize>(a: &mut [V; 25]) {
     let parity = |a: &[V; 25]| {
         array::from_fn::<_, 5, _>(|x| xor3(xor3(a[x], a[x + 5], a[x + 10]), a[x + 15], a[x + 20]))
     };
     let mut c = parity(a);
-    for &rc in &RC {
+    for &rc in &RC[..23] {
         if !CARRY_PARITY {
             c = parity(a);
         }
-        round(a, &mut c, rc);
+        round::<5>(a, &mut c, rc);
     }
+    if !CARRY_PARITY {
+        c = parity(a);
+    }
+    round::<ROWS>(a, &mut c, RC[23]);
 }
 
-/// One round. With [`CARRY_PARITY`], also turns `c` into the column parities of the output.
+/// One round, computing only the first `ROWS` output rows. With [`CARRY_PARITY`], also turns
+/// `c` into the column parities of the output.
 #[inline(always)]
-unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
+unsafe fn round<const ROWS: usize>(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
     let [c0, c1, c2, c3, c4] = *c;
     let d0 = theta(c4, c1);
     let d1 = theta(c0, c2);
@@ -389,7 +416,7 @@ unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
     let d4 = theta(c3, c0);
     // Row-major: each output row needs only its five rotated words, which keeps register
     // pressure low.
-    let [e0, e1, e2, e3, e4] = {
+    let [e0, e1, e2, e3, e4] = if ROWS > 0 {
         let b0 = xor(a[0], d0);
         let b1 = rho::<44, 20>(a[6], d1);
         let b2 = rho::<43, 21>(a[12], d2);
@@ -402,22 +429,26 @@ unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
             chi(b3, b4, b0),
             chi(b4, b0, b1),
         ]
+    } else {
+        [a[0], a[1], a[2], a[3], a[4]]
     };
     if CARRY_PARITY {
         *c = [e0, e1, e2, e3, e4];
     }
-    let [e5, e6, e7, e8, e9] = {
+    let [e5, e6, e7, e8, e9] = if ROWS > 1 {
         let b5 = rho::<28, 36>(a[3], d3);
         let b6 = rho::<20, 44>(a[9], d4);
         let b7 = rho::<3, 61>(a[10], d0);
         let b8 = rho::<45, 19>(a[16], d1);
         let b9 = rho::<61, 3>(a[22], d2);
         [chi(b5, b6, b7), chi(b6, b7, b8), chi(b7, b8, b9), chi(b8, b9, b5), chi(b9, b5, b6)]
+    } else {
+        [a[5], a[6], a[7], a[8], a[9]]
     };
     if CARRY_PARITY {
         *c = array::from_fn(|x| xor(c[x], [e5, e6, e7, e8, e9][x]));
     }
-    let [e10, e11, e12, e13, e14] = {
+    let [e10, e11, e12, e13, e14] = if ROWS > 2 {
         let b10 = rho::<1, 63>(a[1], d1);
         let b11 = rho::<6, 58>(a[7], d2);
         let b12 = rho::<25, 39>(a[13], d3);
@@ -430,11 +461,13 @@ unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
             chi(b13, b14, b10),
             chi(b14, b10, b11),
         ]
+    } else {
+        [a[10], a[11], a[12], a[13], a[14]]
     };
     if CARRY_PARITY {
         *c = array::from_fn(|x| xor(c[x], [e10, e11, e12, e13, e14][x]));
     }
-    let [e15, e16, e17, e18, e19] = {
+    let [e15, e16, e17, e18, e19] = if ROWS > 3 {
         let b15 = rho::<27, 37>(a[4], d4);
         let b16 = rho::<36, 28>(a[5], d0);
         let b17 = rho::<10, 54>(a[11], d1);
@@ -447,11 +480,13 @@ unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
             chi(b18, b19, b15),
             chi(b19, b15, b16),
         ]
+    } else {
+        [a[15], a[16], a[17], a[18], a[19]]
     };
     if CARRY_PARITY {
         *c = array::from_fn(|x| xor(c[x], [e15, e16, e17, e18, e19][x]));
     }
-    let [e20, e21, e22, e23, e24] = {
+    let [e20, e21, e22, e23, e24] = if ROWS > 4 {
         let b20 = rho::<62, 2>(a[2], d2);
         let b21 = rho::<55, 9>(a[8], d3);
         let b22 = rho::<39, 25>(a[14], d4);
@@ -464,6 +499,8 @@ unsafe fn round(a: &mut [V; 25], c: &mut [V; 5], rc: u64) {
             chi(b23, b24, b20),
             chi(b24, b20, b21),
         ]
+    } else {
+        [a[20], a[21], a[22], a[23], a[24]]
     };
     if CARRY_PARITY {
         *c = array::from_fn(|x| xor(c[x], [e20, e21, e22, e23, e24][x]));
