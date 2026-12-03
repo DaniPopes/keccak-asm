@@ -7,13 +7,19 @@ pub(super) const LANES: usize = 2;
 pub(super) type V = uint64x2_t;
 
 #[inline(always)]
-pub(super) unsafe fn zero() -> V {
-    vdupq_n_u64(0)
+pub(super) unsafe fn splat(x: u64) -> V {
+    vdupq_n_u64(x)
 }
 
 #[inline(always)]
-pub(super) unsafe fn splat(x: u64) -> V {
-    vdupq_n_u64(x)
+pub(super) unsafe fn and(a: V, b: V) -> V {
+    vandq_u64(a, b)
+}
+
+/// `(a & b) ^ c`.
+#[inline(always)]
+pub(super) unsafe fn and_xor(a: V, b: V, c: V) -> V {
+    veorq_u64(vandq_u64(a, b), c)
 }
 
 #[inline(always)]

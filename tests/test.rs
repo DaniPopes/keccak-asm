@@ -238,38 +238,25 @@ fn digest_batch_matches_references() {
         check_batch(&inputs(lens));
     }
 
-    // Items are passed back by value, in input order.
-    let owned = (0..11).map(|i| data[..i * 29].to_vec()).collect::<std::vec::Vec<_>>();
-    let mut i = 0;
-    keccak_asm::Keccak256::digest_batch(owned.clone(), |input, digest| {
-        assert_eq!(input, owned[i]);
-        assert_eq!(digest, sha3::Keccak256::digest(&input));
-        i += 1;
-    });
-    assert_eq!(i, owned.len());
+    // Enough mixed inputs to feed in input order instead of longest first.
+    let lens = (0..300).map(|i| i * 389 % 700).collect::<std::vec::Vec<_>>();
+    check_batch(&inputs(&lens));
 
-    // Inputs that the callback queues are hashed too, even after a short group.
-    let queue = core::cell::RefCell::new(std::vec![0u8]);
-    let mut hashed = std::vec::Vec::new();
-    keccak_asm::Keccak256::digest_batch(
-        core::iter::from_fn(|| queue.borrow_mut().pop().map(|n| [n])),
-        |[n], digest| {
-            assert_eq!(digest, sha3::Keccak256::digest([n]));
-            hashed.push(n);
-            if n < 20 {
-                queue.borrow_mut().push(n + 1);
-            }
-        },
-    );
-    assert_eq!(hashed, (0..=20).collect::<std::vec::Vec<_>>());
+    // Owned items.
+    let owned = (0..11).map(|i| data[..i * 29].to_vec()).collect::<std::vec::Vec<_>>();
+    let mut out = std::vec![Default::default(); owned.len()];
+    keccak_asm::Keccak256::digest_batch(&owned, &mut out);
+    for (input, digest) in owned.iter().zip(&out) {
+        assert_eq!(*digest, sha3::Keccak256::digest(input));
+    }
 }
 
 fn check_batch(inputs: &[&[u8]]) {
     macro_rules! check {
         ($($asm:ident => $reference:ident),* $(,)?) => {$({
-            let mut i = 0;
-            keccak_asm::$asm::digest_batch(inputs, |input, digest| {
-                assert!(core::ptr::eq(*input, inputs[i]));
+            let mut out = std::vec![Default::default(); inputs.len()];
+            keccak_asm::$asm::digest_batch(inputs, &mut out);
+            for (i, (input, digest)) in inputs.iter().zip(&out).enumerate() {
                 assert_eq!(
                     digest.as_slice(),
                     sha3::$reference::digest(input).as_slice(),
@@ -278,9 +265,7 @@ fn check_batch(inputs: &[&[u8]]) {
                     inputs.len(),
                     inputs.iter().map(|input| input.len()).collect::<std::vec::Vec<_>>(),
                 );
-                i += 1;
-            });
-            assert_eq!(i, inputs.len());
+            }
         })*};
     }
     check!(
@@ -539,27 +524,53 @@ mod measurements {
     fn benchmark_batch() {
         type D = keccak_asm::Keccak256;
         std::println!("BATCH\tbackend\tlanes\tbytes\tcount\tscalar_ns\tbatch_ns");
-        let data = (0..64 * 300).map(|i| (i * 131) as u8).collect::<std::vec::Vec<_>>();
+        let data = (0..1 << 16).map(|i| (i * 131) as u8).collect::<std::vec::Vec<_>>();
+        let mut cases = std::vec::Vec::new();
         for len in [20, 32, 64, 110, 300] {
             for count in [1, 2, 3, 4, 8, 16, 64] {
-                let inputs =
-                    (0..count).map(|i| &data[i * len..][..len]).collect::<std::vec::Vec<_>>();
-                let scalar = time(|| {
-                    for input in black_box(&inputs) {
-                        black_box(D::digest(input));
-                    }
-                });
-                let batch = time(|| {
-                    D::digest_batch(black_box(&inputs), |_, digest| {
-                        black_box(digest);
-                    })
-                });
-                std::println!(
-                    "BATCH\t{}\t{}\t{len}\t{count}\t{scalar:.1}\t{batch:.1}",
-                    keccak_asm::IMPL,
-                    D::BATCH_LANES,
-                );
+                cases.push((std::format!("{len}"), std::vec![len; count]));
             }
+        }
+        // Trie-node-like lengths: half leaves, a third short branches, the rest full branches.
+        for count in [8, 16, 100, 1000] {
+            let lens = (0..count)
+                .map(|i: usize| {
+                    let r = i.wrapping_mul(2654435761) >> 7;
+                    match i % 10 {
+                        0..=4 => 70 + r % 41,
+                        5..=7 => 100 + r % 101,
+                        _ => 200 + r % 333,
+                    }
+                })
+                .collect::<std::vec::Vec<_>>();
+            cases.push(("nodes".into(), lens));
+        }
+        for (name, lens) in cases {
+            let mut offset = 0;
+            let inputs = lens
+                .iter()
+                .map(|&len| {
+                    let input = &data[offset % (data.len() - 600)..][..len];
+                    offset += len;
+                    input
+                })
+                .collect::<std::vec::Vec<_>>();
+            let mut out = std::vec![Default::default(); inputs.len()];
+            let scalar = time(|| {
+                for input in black_box(&inputs) {
+                    black_box(D::digest(input));
+                }
+            });
+            let batch = time(|| {
+                D::digest_batch(black_box(&inputs), &mut out);
+                black_box(&out);
+            });
+            std::println!(
+                "BATCH\t{}\t{}\t{name}\t{}\t{scalar:.1}\t{batch:.1}",
+                keccak_asm::IMPL,
+                D::BATCH_LANES,
+                inputs.len(),
+            );
         }
     }
 }

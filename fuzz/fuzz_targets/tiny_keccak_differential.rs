@@ -31,11 +31,9 @@ fuzz_target!(|data: &[u8]| {
     // hash them as a batch.
     let Some((split, rest)) = data.split_first_chunk::<2>() else { return };
     let inputs = rest.chunks(usize::from(u16::from_le_bytes(*split)) % 1024 + 1).collect::<Vec<_>>();
-    let mut count = 0;
-    Keccak256::digest_batch(&inputs, |input, digest| {
-        assert!(core::ptr::eq(input, &inputs[count]), "Batch callback out of order at {count}");
+    let mut out = vec![Default::default(); inputs.len()];
+    Keccak256::digest_batch(&inputs, &mut out);
+    for (input, digest) in inputs.iter().zip(&out) {
         assert_eq!(digest[..], tiny_keccak(input), "Batch mismatch! Input: {input:x?}");
-        count += 1;
-    });
-    assert_eq!(count, inputs.len());
+    }
 });

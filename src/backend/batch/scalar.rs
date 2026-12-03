@@ -8,13 +8,19 @@ pub(super) const LANES: usize = 1;
 pub(super) type V = u64;
 
 #[inline(always)]
-pub(super) unsafe fn zero() -> V {
-    0
+pub(super) unsafe fn splat(x: u64) -> V {
+    x
 }
 
 #[inline(always)]
-pub(super) unsafe fn splat(x: u64) -> V {
-    x
+pub(super) unsafe fn and(a: V, b: V) -> V {
+    a & b
+}
+
+/// `(a & b) ^ c`.
+#[inline(always)]
+pub(super) unsafe fn and_xor(a: V, b: V, c: V) -> V {
+    (a & b) ^ c
 }
 
 #[inline(always)]

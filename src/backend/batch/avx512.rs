@@ -7,13 +7,19 @@ pub(super) const LANES: usize = 8;
 pub(super) type V = __m512i;
 
 #[inline(always)]
-pub(super) unsafe fn zero() -> V {
-    _mm512_setzero_si512()
+pub(super) unsafe fn splat(x: u64) -> V {
+    _mm512_set1_epi64(x as i64)
 }
 
 #[inline(always)]
-pub(super) unsafe fn splat(x: u64) -> V {
-    _mm512_set1_epi64(x as i64)
+pub(super) unsafe fn and(a: V, b: V) -> V {
+    _mm512_and_si512(a, b)
+}
+
+/// `(a & b) ^ c`.
+#[inline(always)]
+pub(super) unsafe fn and_xor(a: V, b: V, c: V) -> V {
+    _mm512_ternarylogic_epi64::<0x6a>(a, b, c)
 }
 
 #[inline(always)]

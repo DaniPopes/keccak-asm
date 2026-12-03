@@ -7,13 +7,19 @@ pub(super) const LANES: usize = 4;
 pub(super) type V = __m256i;
 
 #[inline(always)]
-pub(super) unsafe fn zero() -> V {
-    _mm256_setzero_si256()
+pub(super) unsafe fn splat(x: u64) -> V {
+    _mm256_set1_epi64x(x as i64)
 }
 
 #[inline(always)]
-pub(super) unsafe fn splat(x: u64) -> V {
-    _mm256_set1_epi64x(x as i64)
+pub(super) unsafe fn and(a: V, b: V) -> V {
+    _mm256_and_si256(a, b)
+}
+
+/// `(a & b) ^ c`.
+#[inline(always)]
+pub(super) unsafe fn and_xor(a: V, b: V, c: V) -> V {
+    _mm256_xor_si256(_mm256_and_si256(a, b), c)
 }
 
 #[inline(always)]
