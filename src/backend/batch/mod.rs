@@ -63,11 +63,21 @@ unsafe fn digest_lanes<H: OutputSizeUser, const RATE: usize, const PAD: u8, T: A
         let len = inputs[0].as_ref().len();
         if matches!(len, 20 | 32 | 64) && inputs.iter().all(|input| input.as_ref().len() == len) {
             for (inputs, out) in inputs.chunks(LANES).zip(out.chunks_mut(LANES)) {
-                // Unused lanes repeat the first input.
-                let ptrs =
-                    array::from_fn(|i| inputs.get(i).unwrap_or(&inputs[0]).as_ref().as_ptr());
-                let dst =
-                    array::from_fn(|i| out.get_mut(i).map_or(ptr::null_mut(), |o| o.as_mut_ptr()));
+                // Unused lanes repeat the first input. Each slice is read once: `as_ref` may
+                // return a different one on every call.
+                let ptrs = array::from_fn(|i| {
+                    let input = inputs.get(i).unwrap_or(&inputs[0]).as_ref();
+                    assert_eq!(input.len(), len, "`as_ref` returned a different length");
+                    input.as_ptr()
+                });
+                let base = out.as_mut_ptr();
+                let dst = array::from_fn(|i| {
+                    if i < out.len() {
+                        base.add(i).cast()
+                    } else {
+                        ptr::null_mut()
+                    }
+                });
                 match len {
                     20 => digest_lanes_const::<H, RATE, PAD, 20>(ptrs, dst),
                     32 => digest_lanes_const::<H, RATE, PAD, 32>(ptrs, dst),
@@ -122,7 +132,12 @@ unsafe fn digest_lanes_dyn<H: OutputSizeUser, const RATE: usize, const PAD: u8, 
     };
     // There are at least two inputs, so the first block exists, and it starts every busy lane.
     let block = lanes.next_block().unwrap_unchecked();
-    let mut state = array::from_fn(|i| if i < RATE / 8 { block.cols[i] } else { set([0; LANES]) });
+    let state = array::from_fn(|i| if i < RATE / 8 { block.cols[i] } else { set([0; LANES]) });
+    // Wiped on unwinding too, since `as_ref` may panic.
+    #[cfg(feature = "zeroize")]
+    let mut state = zeroize::Zeroizing::new(state);
+    #[cfg(not(feature = "zeroize"))]
+    let mut state = state;
     let mut done = block.done;
     loop {
         // When no lane continues its message, only the digest words are read again.
@@ -147,11 +162,6 @@ unsafe fn digest_lanes_dyn<H: OutputSizeUser, const RATE: usize, const PAD: u8, 
         }
         done = block.done;
     }
-    #[cfg(feature = "zeroize")]
-    {
-        state.zeroize();
-        lanes.pad.zeroize();
-    }
 }
 
 /// The next block of every lane, as state words.
@@ -173,6 +183,13 @@ struct Lanes<'a, const RATE: usize, const PAD: u8, T> {
     rem: [usize; LANES],
     /// The padded last block of each lane's message, written before it is read.
     pad: [MaybeUninit<[u64; MAX_RATE_WORDS]>; LANES],
+}
+
+#[cfg(feature = "zeroize")]
+impl<const RATE: usize, const PAD: u8, T> Drop for Lanes<'_, RATE, PAD, T> {
+    fn drop(&mut self) {
+        self.pad.zeroize();
+    }
 }
 
 impl<const RATE: usize, const PAD: u8, T: AsRef<[u8]>> Lanes<'_, RATE, PAD, T> {
@@ -240,8 +257,9 @@ unsafe fn copy_tail<const RATE: usize>(dst: *mut u8, src: *const u8, len: usize)
             _mm512_storeu_si512(dst.cast(), lo);
             _mm512_storeu_si512(dst.add(64).cast(), hi);
             if RATE > 128 {
-                let top = _mm_maskz_loadu_epi8(mask(128) as u16, src.wrapping_add(128).cast());
-                _mm_storeu_si128(dst.add(128).cast(), top);
+                // A 512-bit load, since the 128-bit form also needs AVX-512VL.
+                let top = _mm512_maskz_loadu_epi8(mask(128) & 0xffff, src.wrapping_add(128).cast());
+                _mm_storeu_si128(dst.add(128).cast(), _mm512_castsi512_si128(top));
             }
         } else {
             ptr::write_bytes(dst, 0, RATE);
@@ -283,26 +301,26 @@ struct Feeder<'a, const RATE: usize, T> {
     pos: usize,
     /// Messages not yet yielded in each bucket, or `None` to feed in input order.
     left: Option<[usize; BUCKETS]>,
+    /// The bucket of each message, read once since `as_ref` may change between calls.
+    buckets: [MaybeUninit<u8>; ORDERED_MIN],
 }
 
 impl<'a, const RATE: usize, T: AsRef<[u8]>> Feeder<'a, RATE, T> {
     #[inline(always)]
     fn new(inputs: &'a [T]) -> Self {
+        let mut buckets = [MaybeUninit::uninit(); ORDERED_MIN];
         let left = (inputs.len() < ORDERED_MIN).then(|| {
             let mut left = [0; BUCKETS];
-            for input in inputs {
-                left[Self::bucket(input)] += 1;
+            for (input, slot) in inputs.iter().zip(&mut buckets) {
+                let bucket = (input.as_ref().len() / RATE).min(BUCKETS - 1);
+                slot.write(bucket as u8);
+                left[bucket] += 1;
             }
             left
         });
-        let mut feeder = Self { inputs, bucket: BUCKETS - 1, pos: 0, left };
+        let mut feeder = Self { inputs, bucket: BUCKETS - 1, pos: 0, left, buckets };
         feeder.skip_empty();
         feeder
-    }
-
-    #[inline(always)]
-    fn bucket(input: &T) -> usize {
-        (input.as_ref().len() / RATE).min(BUCKETS - 1)
     }
 
     #[inline(always)]
@@ -325,7 +343,8 @@ impl<'a, const RATE: usize, T: AsRef<[u8]>> Feeder<'a, RATE, T> {
         if left[self.bucket] == 0 {
             return None;
         }
-        while Self::bucket(&self.inputs[self.pos]) != self.bucket {
+        // SAFETY: `new` wrote the first `inputs.len()` buckets, and `left` counts exactly those.
+        while unsafe { self.buckets[self.pos].assume_init() } as usize != self.bucket {
             self.pos += 1;
         }
         let i = self.pos;
