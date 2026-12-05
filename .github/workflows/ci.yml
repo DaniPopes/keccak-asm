@@ -49,11 +49,12 @@ jobs:
           # - host: ubuntu-latest
           #   target: powerpc64le-unknown-linux-gnu
           #   test: true
-          - host: ubuntu-latest
+          # Ubuntu 26.04 (ubuntu-latest) has no MIPS cross compilers.
+          - host: ubuntu-24.04
             target: mips-unknown-linux-gnu
             test: true
             tier3: true
-          - host: ubuntu-latest
+          - host: ubuntu-24.04
             target: mipsel-unknown-linux-gnu
             test: true
             tier3: true
