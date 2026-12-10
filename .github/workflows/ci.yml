@@ -49,12 +49,11 @@ jobs:
           # - host: ubuntu-latest
           #   target: powerpc64le-unknown-linux-gnu
           #   test: true
-          # Ubuntu 26.04 (ubuntu-latest) has no MIPS cross compilers.
-          - host: ubuntu-24.04
+          - host: ubuntu-latest
             target: mips-unknown-linux-gnu
             test: true
             tier3: true
-          - host: ubuntu-24.04
+          - host: ubuntu-latest
             target: mipsel-unknown-linux-gnu
             test: true
             tier3: true
@@ -115,6 +114,22 @@ jobs:
           target: ${{ matrix.target }}
       - uses: dtolnay/rust-toolchain@nightly
         if: ${{ matrix.tier3 }}
+      # Ubuntu 26.04 no longer packages MIPS cross compilers, but 24.04's still install and work
+      # there. With them on PATH, setup-cross-toolchain-action skips APT and sets up the rest.
+      - name: Install MIPS cross compilers
+        if: ${{ startsWith(matrix.target, 'mips') }}
+        run: |
+          sudo tee /etc/apt/sources.list.d/noble.sources >/dev/null <<EOF
+          Types: deb
+          URIs: http://archive.ubuntu.com/ubuntu
+          Suites: noble
+          Components: universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-${MATRIX_TARGET%%-*}-linux-gnu
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
       - uses: taiki-e/setup-cross-toolchain-action@v1
         with:
           target: ${{ matrix.target }}
