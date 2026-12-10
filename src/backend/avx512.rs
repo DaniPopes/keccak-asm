@@ -1,4 +1,8 @@
-//! Keccak-f[1600] using one state lane per XMM register.
+//! Keccak-f[1600] using one state lane per XMM register (25-XMM EVEX, zero ZMM).
+//!
+//! Uses unfolded `vpxorq` Theta with a balanced 2-level column parity tree (`30 vpternlogq` per
+//! round instead of 60), destination-row-ordered Rho/Pi/Chi, sparse Round 0 for common fixed
+//! lengths (20, 32, 64 bytes), pruned final Round 23, and 2x16B matched loads/stores for 32B.
 
 use super::{Buffer, RC};
 use core::{arch::x86_64::*, ptr};
@@ -40,6 +44,150 @@ pub(super) struct Lanes {
     a22: __m128i,
     a23: __m128i,
     a24: __m128i,
+}
+
+macro_rules! xmm_round_rows {
+    ($s:ident, $rc:expr, $rows:expr) => {{
+        // Balanced 2-level column parity: 10 vpxorq + 5 vpternlogq (zero register copies).
+        let c0 = _mm_ternarylogic_epi64::<0x96>(
+            _mm_xor_si128($s.a0, $s.a5),
+            _mm_xor_si128($s.a10, $s.a15),
+            $s.a20,
+        );
+        let c1 = _mm_ternarylogic_epi64::<0x96>(
+            _mm_xor_si128($s.a1, $s.a6),
+            _mm_xor_si128($s.a11, $s.a16),
+            $s.a21,
+        );
+        let c2 = _mm_ternarylogic_epi64::<0x96>(
+            _mm_xor_si128($s.a2, $s.a7),
+            _mm_xor_si128($s.a12, $s.a17),
+            $s.a22,
+        );
+        let c3 = _mm_ternarylogic_epi64::<0x96>(
+            _mm_xor_si128($s.a3, $s.a8),
+            _mm_xor_si128($s.a13, $s.a18),
+            $s.a23,
+        );
+        let c4 = _mm_ternarylogic_epi64::<0x96>(
+            _mm_xor_si128($s.a4, $s.a9),
+            _mm_xor_si128($s.a14, $s.a19),
+            $s.a24,
+        );
+
+        let d0 = _mm_xor_si128(c4, _mm_rol_epi64::<1>(c1));
+        let d1 = _mm_xor_si128(c0, _mm_rol_epi64::<1>(c2));
+        let d2 = _mm_xor_si128(c1, _mm_rol_epi64::<1>(c3));
+        let d3 = _mm_xor_si128(c2, _mm_rol_epi64::<1>(c4));
+        let d4 = _mm_xor_si128(c3, _mm_rol_epi64::<1>(c0));
+
+        // Row 0
+        let b0 = _mm_xor_si128($s.a0, d0);
+        let b1 = _mm_rol_epi64::<44>(_mm_xor_si128($s.a6, d1));
+        let b2 = _mm_rol_epi64::<43>(_mm_xor_si128($s.a12, d2));
+        let b3 = _mm_rol_epi64::<21>(_mm_xor_si128($s.a18, d3));
+        let b4 = _mm_rol_epi64::<14>(_mm_xor_si128($s.a24, d4));
+        let e0 = _mm_xor_si128(
+            _mm_ternarylogic_epi64::<0xd2>(b0, b1, b2),
+            _mm_cvtsi64_si128($rc as i64),
+        );
+        let e1 = _mm_ternarylogic_epi64::<0xd2>(b1, b2, b3);
+        let e2 = _mm_ternarylogic_epi64::<0xd2>(b2, b3, b4);
+        let e3 = _mm_ternarylogic_epi64::<0xd2>(b3, b4, b0);
+        let e4 = if $rows > 1 { _mm_ternarylogic_epi64::<0xd2>(b4, b0, b1) } else { $s.a4 };
+
+        if $rows == 1 {
+            $s.a0 = e0;
+            $s.a1 = e1;
+            $s.a2 = e2;
+            $s.a3 = e3;
+        } else {
+            // Row 1
+            let b5 = _mm_rol_epi64::<28>(_mm_xor_si128($s.a3, d3));
+            let b6 = _mm_rol_epi64::<20>(_mm_xor_si128($s.a9, d4));
+            let b7 = _mm_rol_epi64::<3>(_mm_xor_si128($s.a10, d0));
+            let b8 = _mm_rol_epi64::<45>(_mm_xor_si128($s.a16, d1));
+            let b9 = _mm_rol_epi64::<61>(_mm_xor_si128($s.a22, d2));
+            let e5 = _mm_ternarylogic_epi64::<0xd2>(b5, b6, b7);
+            let e6 = _mm_ternarylogic_epi64::<0xd2>(b6, b7, b8);
+            let e7 = _mm_ternarylogic_epi64::<0xd2>(b7, b8, b9);
+            let e8 = if $rows > 2 { _mm_ternarylogic_epi64::<0xd2>(b8, b9, b5) } else { $s.a8 };
+            let e9 = if $rows > 2 { _mm_ternarylogic_epi64::<0xd2>(b9, b5, b6) } else { $s.a9 };
+
+            if $rows == 2 {
+                $s.a0 = e0;
+                $s.a1 = e1;
+                $s.a2 = e2;
+                $s.a3 = e3;
+                $s.a4 = e4;
+                $s.a5 = e5;
+                $s.a6 = e6;
+                $s.a7 = e7;
+            } else {
+                // Row 2
+                let b10 = _mm_rol_epi64::<1>(_mm_xor_si128($s.a1, d1));
+                let b11 = _mm_rol_epi64::<6>(_mm_xor_si128($s.a7, d2));
+                let b12 = _mm_rol_epi64::<25>(_mm_xor_si128($s.a13, d3));
+                let b13 = _mm_rol_epi64::<8>(_mm_xor_si128($s.a19, d4));
+                let b14 = _mm_rol_epi64::<18>(_mm_xor_si128($s.a20, d0));
+                let e10 = _mm_ternarylogic_epi64::<0xd2>(b10, b11, b12);
+                let e11 = _mm_ternarylogic_epi64::<0xd2>(b11, b12, b13);
+                let e12 = _mm_ternarylogic_epi64::<0xd2>(b12, b13, b14);
+                let e13 = _mm_ternarylogic_epi64::<0xd2>(b13, b14, b10);
+                let e14 = _mm_ternarylogic_epi64::<0xd2>(b14, b10, b11);
+
+                // Row 3
+                let b15 = _mm_rol_epi64::<27>(_mm_xor_si128($s.a4, d4));
+                let b16 = _mm_rol_epi64::<36>(_mm_xor_si128($s.a5, d0));
+                let b17 = _mm_rol_epi64::<10>(_mm_xor_si128($s.a11, d1));
+                let b18 = _mm_rol_epi64::<15>(_mm_xor_si128($s.a17, d2));
+                let b19 = _mm_rol_epi64::<56>(_mm_xor_si128($s.a23, d3));
+                let e15 = _mm_ternarylogic_epi64::<0xd2>(b15, b16, b17);
+                let e16 = _mm_ternarylogic_epi64::<0xd2>(b16, b17, b18);
+                let e17 = _mm_ternarylogic_epi64::<0xd2>(b17, b18, b19);
+                let e18 = _mm_ternarylogic_epi64::<0xd2>(b18, b19, b15);
+                let e19 = _mm_ternarylogic_epi64::<0xd2>(b19, b15, b16);
+
+                // Row 4
+                let b20 = _mm_rol_epi64::<62>(_mm_xor_si128($s.a2, d2));
+                let b21 = _mm_rol_epi64::<55>(_mm_xor_si128($s.a8, d3));
+                let b22 = _mm_rol_epi64::<39>(_mm_xor_si128($s.a14, d4));
+                let b23 = _mm_rol_epi64::<41>(_mm_xor_si128($s.a15, d0));
+                let b24 = _mm_rol_epi64::<2>(_mm_xor_si128($s.a21, d1));
+                let e20 = _mm_ternarylogic_epi64::<0xd2>(b20, b21, b22);
+                let e21 = _mm_ternarylogic_epi64::<0xd2>(b21, b22, b23);
+                let e22 = _mm_ternarylogic_epi64::<0xd2>(b22, b23, b24);
+                let e23 = _mm_ternarylogic_epi64::<0xd2>(b23, b24, b20);
+                let e24 = _mm_ternarylogic_epi64::<0xd2>(b24, b20, b21);
+
+                $s.a0 = e0;
+                $s.a1 = e1;
+                $s.a2 = e2;
+                $s.a3 = e3;
+                $s.a4 = e4;
+                $s.a5 = e5;
+                $s.a6 = e6;
+                $s.a7 = e7;
+                $s.a8 = e8;
+                $s.a9 = e9;
+                $s.a10 = e10;
+                $s.a11 = e11;
+                $s.a12 = e12;
+                $s.a13 = e13;
+                $s.a14 = e14;
+                $s.a15 = e15;
+                $s.a16 = e16;
+                $s.a17 = e17;
+                $s.a18 = e18;
+                $s.a19 = e19;
+                $s.a20 = e20;
+                $s.a21 = e21;
+                $s.a22 = e22;
+                $s.a23 = e23;
+                $s.a24 = e24;
+            }
+        }
+    }};
 }
 
 impl Lanes {
@@ -101,16 +249,280 @@ impl Lanes {
         mut input: *const u8,
         mut len: usize,
     ) {
-        loop {
-            let last = len < RATE;
-            self.absorb_block::<PAD>(input, len.min(RATE), RATE);
+        let rows = ((200 - RATE) / 2).div_ceil(40);
+        while len >= RATE {
+            self.absorb_block::<0>(input, RATE, RATE);
             self.permute();
-            if last {
-                break;
-            }
             input = input.add(RATE);
             len -= RATE;
         }
+        self.absorb_block::<PAD>(input, len, RATE);
+        match rows {
+            1 => self.permute_rows::<1>(),
+            2 => self.permute_rows::<2>(),
+            _ => self.permute(),
+        }
+    }
+
+    /// Sparse Round 0 + rounds 1..22 + pruned Round 23 for one-shot Keccak-256 of 20, 32, or 64
+    /// bytes.
+    #[inline(always)]
+    pub(super) unsafe fn digest_keccak256_const<const LEN: usize>(
+        input: *const u8,
+        output: *mut u8,
+    ) {
+        let mut s = Self::new();
+        let msb = _mm_cvtsi64_si128(0x8000_0000_0000_0000u64 as i64);
+
+        if const { LEN == 32 } {
+            // 2x16B matched loads avoid Zen 5 cross-width store-to-load forwarding stalls on
+            // chained hashes.
+            let v01 = _mm_loadu_si128(input.cast());
+            let v23 = _mm_loadu_si128(input.add(16).cast());
+            let a0 = v01;
+            let a1 = _mm_unpackhi_epi64(v01, v01);
+            let a2 = v23;
+            let a3 = _mm_unpackhi_epi64(v23, v23);
+            let a4 = _mm_cvtsi64_si128(0x01);
+
+            let c0 = a0;
+            let c1 = _mm_xor_si128(a1, msb);
+            let c2 = a2;
+            let c3 = a3;
+            let c4 = a4;
+
+            let d0 = _mm_xor_si128(c4, _mm_rol_epi64::<1>(c1));
+            let d1 = _mm_xor_si128(c0, _mm_rol_epi64::<1>(c2));
+            let d2 = _mm_xor_si128(c1, _mm_rol_epi64::<1>(c3));
+            let d3 = _mm_xor_si128(c2, _mm_cvtsi64_si128(2));
+            let d4 = _mm_xor_si128(c3, _mm_rol_epi64::<1>(c0));
+
+            // Sparse Round 0 (19 of 25 lanes are zero before Theta)
+            let b0 = _mm_xor_si128(a0, d0);
+            let b1 = _mm_rol_epi64::<44>(d1);
+            let b2 = _mm_rol_epi64::<43>(d2);
+            let b3 = _mm_rol_epi64::<21>(d3);
+            let b4 = _mm_rol_epi64::<14>(d4);
+            s.a0 = _mm_xor_si128(
+                _mm_ternarylogic_epi64::<0xd2>(b0, b1, b2),
+                _mm_cvtsi64_si128(RC[0] as i64),
+            );
+            s.a1 = _mm_ternarylogic_epi64::<0xd2>(b1, b2, b3);
+            s.a2 = _mm_ternarylogic_epi64::<0xd2>(b2, b3, b4);
+            s.a3 = _mm_ternarylogic_epi64::<0xd2>(b3, b4, b0);
+            s.a4 = _mm_ternarylogic_epi64::<0xd2>(b4, b0, b1);
+
+            let b5 = _mm_rol_epi64::<28>(_mm_xor_si128(a3, d3));
+            let b6 = _mm_rol_epi64::<20>(d4);
+            let b7 = _mm_rol_epi64::<3>(d0);
+            let b8 = _mm_rol_epi64::<45>(_mm_xor_si128(msb, d1));
+            let b9 = _mm_rol_epi64::<61>(d2);
+            s.a5 = _mm_ternarylogic_epi64::<0xd2>(b5, b6, b7);
+            s.a6 = _mm_ternarylogic_epi64::<0xd2>(b6, b7, b8);
+            s.a7 = _mm_ternarylogic_epi64::<0xd2>(b7, b8, b9);
+            s.a8 = _mm_ternarylogic_epi64::<0xd2>(b8, b9, b5);
+            s.a9 = _mm_ternarylogic_epi64::<0xd2>(b9, b5, b6);
+
+            let b10 = _mm_rol_epi64::<1>(_mm_xor_si128(a1, d1));
+            let b11 = _mm_rol_epi64::<6>(d2);
+            let b12 = _mm_rol_epi64::<25>(d3);
+            let b13 = _mm_rol_epi64::<8>(d4);
+            let b14 = _mm_rol_epi64::<18>(d0);
+            s.a10 = _mm_ternarylogic_epi64::<0xd2>(b10, b11, b12);
+            s.a11 = _mm_ternarylogic_epi64::<0xd2>(b11, b12, b13);
+            s.a12 = _mm_ternarylogic_epi64::<0xd2>(b12, b13, b14);
+            s.a13 = _mm_ternarylogic_epi64::<0xd2>(b13, b14, b10);
+            s.a14 = _mm_ternarylogic_epi64::<0xd2>(b14, b10, b11);
+
+            let b15 = _mm_rol_epi64::<27>(_mm_xor_si128(a4, d4));
+            let b16 = _mm_rol_epi64::<36>(d0);
+            let b17 = _mm_rol_epi64::<10>(d1);
+            let b18 = _mm_rol_epi64::<15>(d2);
+            let b19 = _mm_rol_epi64::<56>(d3);
+            s.a15 = _mm_ternarylogic_epi64::<0xd2>(b15, b16, b17);
+            s.a16 = _mm_ternarylogic_epi64::<0xd2>(b16, b17, b18);
+            s.a17 = _mm_ternarylogic_epi64::<0xd2>(b17, b18, b19);
+            s.a18 = _mm_ternarylogic_epi64::<0xd2>(b18, b19, b15);
+            s.a19 = _mm_ternarylogic_epi64::<0xd2>(b19, b15, b16);
+
+            let b20 = _mm_rol_epi64::<62>(_mm_xor_si128(a2, d2));
+            let b21 = _mm_rol_epi64::<55>(d3);
+            let b22 = _mm_rol_epi64::<39>(d4);
+            let b23 = _mm_rol_epi64::<41>(d0);
+            let b24 = _mm_rol_epi64::<2>(d1);
+            s.a20 = _mm_ternarylogic_epi64::<0xd2>(b20, b21, b22);
+            s.a21 = _mm_ternarylogic_epi64::<0xd2>(b21, b22, b23);
+            s.a22 = _mm_ternarylogic_epi64::<0xd2>(b22, b23, b24);
+            s.a23 = _mm_ternarylogic_epi64::<0xd2>(b23, b24, b20);
+            s.a24 = _mm_ternarylogic_epi64::<0xd2>(b24, b20, b21);
+        } else if const { LEN == 20 } {
+            let v01 = _mm_loadu_si128(input.cast());
+            let a0 = v01;
+            let a1 = _mm_unpackhi_epi64(v01, v01);
+            let w2 = (ptr::read_unaligned(input.add(16).cast::<u32>()) as u64) | (0x01u64 << 32);
+            let a2 = _mm_cvtsi64_si128(w2 as i64);
+
+            let c0 = a0;
+            let c1 = _mm_xor_si128(a1, msb);
+            let c2 = a2;
+
+            let d0 = _mm_rol_epi64::<1>(c1);
+            let d1 = _mm_xor_si128(c0, _mm_rol_epi64::<1>(c2));
+            let d2 = c1;
+            let d3 = c2;
+            let d4 = _mm_rol_epi64::<1>(c0);
+
+            let b0 = _mm_xor_si128(a0, d0);
+            let b1 = _mm_rol_epi64::<44>(d1);
+            let b2 = _mm_rol_epi64::<43>(d2);
+            let b3 = _mm_rol_epi64::<21>(d3);
+            let b4 = _mm_rol_epi64::<14>(d4);
+            s.a0 = _mm_xor_si128(
+                _mm_ternarylogic_epi64::<0xd2>(b0, b1, b2),
+                _mm_cvtsi64_si128(RC[0] as i64),
+            );
+            s.a1 = _mm_ternarylogic_epi64::<0xd2>(b1, b2, b3);
+            s.a2 = _mm_ternarylogic_epi64::<0xd2>(b2, b3, b4);
+            s.a3 = _mm_ternarylogic_epi64::<0xd2>(b3, b4, b0);
+            s.a4 = _mm_ternarylogic_epi64::<0xd2>(b4, b0, b1);
+
+            let b5 = _mm_rol_epi64::<28>(d3);
+            let b6 = _mm_rol_epi64::<20>(d4);
+            let b7 = _mm_rol_epi64::<3>(d0);
+            let b8 = _mm_rol_epi64::<45>(_mm_xor_si128(msb, d1));
+            let b9 = _mm_rol_epi64::<61>(d2);
+            s.a5 = _mm_ternarylogic_epi64::<0xd2>(b5, b6, b7);
+            s.a6 = _mm_ternarylogic_epi64::<0xd2>(b6, b7, b8);
+            s.a7 = _mm_ternarylogic_epi64::<0xd2>(b7, b8, b9);
+            s.a8 = _mm_ternarylogic_epi64::<0xd2>(b8, b9, b5);
+            s.a9 = _mm_ternarylogic_epi64::<0xd2>(b9, b5, b6);
+
+            let b10 = _mm_rol_epi64::<1>(_mm_xor_si128(a1, d1));
+            let b11 = _mm_rol_epi64::<6>(d2);
+            let b12 = _mm_rol_epi64::<25>(d3);
+            let b13 = _mm_rol_epi64::<8>(d4);
+            let b14 = _mm_rol_epi64::<18>(d0);
+            s.a10 = _mm_ternarylogic_epi64::<0xd2>(b10, b11, b12);
+            s.a11 = _mm_ternarylogic_epi64::<0xd2>(b11, b12, b13);
+            s.a12 = _mm_ternarylogic_epi64::<0xd2>(b12, b13, b14);
+            s.a13 = _mm_ternarylogic_epi64::<0xd2>(b13, b14, b10);
+            s.a14 = _mm_ternarylogic_epi64::<0xd2>(b14, b10, b11);
+
+            let b15 = _mm_rol_epi64::<27>(d4);
+            let b16 = _mm_rol_epi64::<36>(d0);
+            let b17 = _mm_rol_epi64::<10>(d1);
+            let b18 = _mm_rol_epi64::<15>(d2);
+            let b19 = _mm_rol_epi64::<56>(d3);
+            s.a15 = _mm_ternarylogic_epi64::<0xd2>(b15, b16, b17);
+            s.a16 = _mm_ternarylogic_epi64::<0xd2>(b16, b17, b18);
+            s.a17 = _mm_ternarylogic_epi64::<0xd2>(b17, b18, b19);
+            s.a18 = _mm_ternarylogic_epi64::<0xd2>(b18, b19, b15);
+            s.a19 = _mm_ternarylogic_epi64::<0xd2>(b19, b15, b16);
+
+            let b20 = _mm_rol_epi64::<62>(_mm_xor_si128(a2, d2));
+            let b21 = _mm_rol_epi64::<55>(d3);
+            let b22 = _mm_rol_epi64::<39>(d4);
+            let b23 = _mm_rol_epi64::<41>(d0);
+            let b24 = _mm_rol_epi64::<2>(d1);
+            s.a20 = _mm_ternarylogic_epi64::<0xd2>(b20, b21, b22);
+            s.a21 = _mm_ternarylogic_epi64::<0xd2>(b21, b22, b23);
+            s.a22 = _mm_ternarylogic_epi64::<0xd2>(b22, b23, b24);
+            s.a23 = _mm_ternarylogic_epi64::<0xd2>(b23, b24, b20);
+            s.a24 = _mm_ternarylogic_epi64::<0xd2>(b24, b20, b21);
+        } else {
+            // LEN == 64: lanes 0..8 loaded, lane 8 = 0x01, lane 16 = msb; 15 lanes are zero.
+            let v01 = _mm_loadu_si128(input.cast());
+            let v23 = _mm_loadu_si128(input.add(16).cast());
+            let v45 = _mm_loadu_si128(input.add(32).cast());
+            let v67 = _mm_loadu_si128(input.add(48).cast());
+            let a0 = v01;
+            let a1 = _mm_unpackhi_epi64(v01, v01);
+            let a2 = v23;
+            let a3 = _mm_unpackhi_epi64(v23, v23);
+            let a4 = v45;
+            let a5 = _mm_unpackhi_epi64(v45, v45);
+            let a6 = v67;
+            let a7 = _mm_unpackhi_epi64(v67, v67);
+            let a8 = _mm_cvtsi64_si128(0x01);
+
+            let c0 = _mm_xor_si128(a0, a5);
+            let c1 = _mm_ternarylogic_epi64::<0x96>(a1, a6, msb);
+            let c2 = _mm_xor_si128(a2, a7);
+            let c3 = _mm_xor_si128(a3, a8);
+            let c4 = a4;
+
+            let d0 = _mm_xor_si128(c4, _mm_rol_epi64::<1>(c1));
+            let d1 = _mm_xor_si128(c0, _mm_rol_epi64::<1>(c2));
+            let d2 = _mm_xor_si128(c1, _mm_rol_epi64::<1>(c3));
+            let d3 = _mm_xor_si128(c2, _mm_rol_epi64::<1>(c4));
+            let d4 = _mm_xor_si128(c3, _mm_rol_epi64::<1>(c0));
+
+            let b0 = _mm_xor_si128(a0, d0);
+            let b1 = _mm_rol_epi64::<44>(_mm_xor_si128(a6, d1));
+            let b2 = _mm_rol_epi64::<43>(d2);
+            let b3 = _mm_rol_epi64::<21>(d3);
+            let b4 = _mm_rol_epi64::<14>(d4);
+            s.a0 = _mm_xor_si128(
+                _mm_ternarylogic_epi64::<0xd2>(b0, b1, b2),
+                _mm_cvtsi64_si128(RC[0] as i64),
+            );
+            s.a1 = _mm_ternarylogic_epi64::<0xd2>(b1, b2, b3);
+            s.a2 = _mm_ternarylogic_epi64::<0xd2>(b2, b3, b4);
+            s.a3 = _mm_ternarylogic_epi64::<0xd2>(b3, b4, b0);
+            s.a4 = _mm_ternarylogic_epi64::<0xd2>(b4, b0, b1);
+
+            let b5 = _mm_rol_epi64::<28>(_mm_xor_si128(a3, d3));
+            let b6 = _mm_rol_epi64::<20>(d4);
+            let b7 = _mm_rol_epi64::<3>(d0);
+            let b8 = _mm_rol_epi64::<45>(_mm_xor_si128(msb, d1));
+            let b9 = _mm_rol_epi64::<61>(d2);
+            s.a5 = _mm_ternarylogic_epi64::<0xd2>(b5, b6, b7);
+            s.a6 = _mm_ternarylogic_epi64::<0xd2>(b6, b7, b8);
+            s.a7 = _mm_ternarylogic_epi64::<0xd2>(b7, b8, b9);
+            s.a8 = _mm_ternarylogic_epi64::<0xd2>(b8, b9, b5);
+            s.a9 = _mm_ternarylogic_epi64::<0xd2>(b9, b5, b6);
+
+            let b10 = _mm_rol_epi64::<1>(_mm_xor_si128(a1, d1));
+            let b11 = _mm_rol_epi64::<6>(_mm_xor_si128(a7, d2));
+            let b12 = _mm_rol_epi64::<25>(d3);
+            let b13 = _mm_rol_epi64::<8>(d4);
+            let b14 = _mm_rol_epi64::<18>(d0);
+            s.a10 = _mm_ternarylogic_epi64::<0xd2>(b10, b11, b12);
+            s.a11 = _mm_ternarylogic_epi64::<0xd2>(b11, b12, b13);
+            s.a12 = _mm_ternarylogic_epi64::<0xd2>(b12, b13, b14);
+            s.a13 = _mm_ternarylogic_epi64::<0xd2>(b13, b14, b10);
+            s.a14 = _mm_ternarylogic_epi64::<0xd2>(b14, b10, b11);
+
+            let b15 = _mm_rol_epi64::<27>(_mm_xor_si128(a4, d4));
+            let b16 = _mm_rol_epi64::<36>(_mm_xor_si128(a5, d0));
+            let b17 = _mm_rol_epi64::<10>(d1);
+            let b18 = _mm_rol_epi64::<15>(d2);
+            let b19 = _mm_rol_epi64::<56>(d3);
+            s.a15 = _mm_ternarylogic_epi64::<0xd2>(b15, b16, b17);
+            s.a16 = _mm_ternarylogic_epi64::<0xd2>(b16, b17, b18);
+            s.a17 = _mm_ternarylogic_epi64::<0xd2>(b17, b18, b19);
+            s.a18 = _mm_ternarylogic_epi64::<0xd2>(b18, b19, b15);
+            s.a19 = _mm_ternarylogic_epi64::<0xd2>(b19, b15, b16);
+
+            let b20 = _mm_rol_epi64::<62>(_mm_xor_si128(a2, d2));
+            let b21 = _mm_rol_epi64::<55>(_mm_xor_si128(a8, d3));
+            let b22 = _mm_rol_epi64::<39>(d4);
+            let b23 = _mm_rol_epi64::<41>(d0);
+            let b24 = _mm_rol_epi64::<2>(d1);
+            s.a20 = _mm_ternarylogic_epi64::<0xd2>(b20, b21, b22);
+            s.a21 = _mm_ternarylogic_epi64::<0xd2>(b21, b22, b23);
+            s.a22 = _mm_ternarylogic_epi64::<0xd2>(b22, b23, b24);
+            s.a23 = _mm_ternarylogic_epi64::<0xd2>(b23, b24, b20);
+            s.a24 = _mm_ternarylogic_epi64::<0xd2>(b24, b20, b21);
+        }
+
+        for &rc in &RC[1..23] {
+            xmm_round_rows!(s, rc, 5);
+        }
+        xmm_round_rows!(s, RC[23], 1);
+        s.squeeze(output, 32);
+        #[cfg(feature = "zeroize")]
+        s.zeroize();
     }
 
     #[inline(always)]
@@ -271,113 +683,16 @@ impl Lanes {
     #[inline(always)]
     unsafe fn permute(&mut self) {
         for &rc in &RC {
-            let c0 = _mm_ternarylogic_epi64::<0x96>(
-                _mm_ternarylogic_epi64::<0x96>(self.a0, self.a5, self.a10),
-                self.a15,
-                self.a20,
-            );
-            let c1 = _mm_ternarylogic_epi64::<0x96>(
-                _mm_ternarylogic_epi64::<0x96>(self.a1, self.a6, self.a11),
-                self.a16,
-                self.a21,
-            );
-            let c2 = _mm_ternarylogic_epi64::<0x96>(
-                _mm_ternarylogic_epi64::<0x96>(self.a2, self.a7, self.a12),
-                self.a17,
-                self.a22,
-            );
-            let c3 = _mm_ternarylogic_epi64::<0x96>(
-                _mm_ternarylogic_epi64::<0x96>(self.a3, self.a8, self.a13),
-                self.a18,
-                self.a23,
-            );
-            let c4 = _mm_ternarylogic_epi64::<0x96>(
-                _mm_ternarylogic_epi64::<0x96>(self.a4, self.a9, self.a14),
-                self.a19,
-                self.a24,
-            );
-            let r0 = _mm_rol_epi64::<1>(c1);
-            self.a0 = _mm_ternarylogic_epi64::<0x96>(self.a0, c4, r0);
-            self.a5 = _mm_ternarylogic_epi64::<0x96>(self.a5, c4, r0);
-            self.a10 = _mm_ternarylogic_epi64::<0x96>(self.a10, c4, r0);
-            self.a15 = _mm_ternarylogic_epi64::<0x96>(self.a15, c4, r0);
-            self.a20 = _mm_ternarylogic_epi64::<0x96>(self.a20, c4, r0);
-            let r1 = _mm_rol_epi64::<1>(c2);
-            self.a1 = _mm_ternarylogic_epi64::<0x96>(self.a1, c0, r1);
-            self.a6 = _mm_ternarylogic_epi64::<0x96>(self.a6, c0, r1);
-            self.a11 = _mm_ternarylogic_epi64::<0x96>(self.a11, c0, r1);
-            self.a16 = _mm_ternarylogic_epi64::<0x96>(self.a16, c0, r1);
-            self.a21 = _mm_ternarylogic_epi64::<0x96>(self.a21, c0, r1);
-            let r2 = _mm_rol_epi64::<1>(c3);
-            self.a2 = _mm_ternarylogic_epi64::<0x96>(self.a2, c1, r2);
-            self.a7 = _mm_ternarylogic_epi64::<0x96>(self.a7, c1, r2);
-            self.a12 = _mm_ternarylogic_epi64::<0x96>(self.a12, c1, r2);
-            self.a17 = _mm_ternarylogic_epi64::<0x96>(self.a17, c1, r2);
-            self.a22 = _mm_ternarylogic_epi64::<0x96>(self.a22, c1, r2);
-            let r3 = _mm_rol_epi64::<1>(c4);
-            self.a3 = _mm_ternarylogic_epi64::<0x96>(self.a3, c2, r3);
-            self.a8 = _mm_ternarylogic_epi64::<0x96>(self.a8, c2, r3);
-            self.a13 = _mm_ternarylogic_epi64::<0x96>(self.a13, c2, r3);
-            self.a18 = _mm_ternarylogic_epi64::<0x96>(self.a18, c2, r3);
-            self.a23 = _mm_ternarylogic_epi64::<0x96>(self.a23, c2, r3);
-            let r4 = _mm_rol_epi64::<1>(c0);
-            self.a4 = _mm_ternarylogic_epi64::<0x96>(self.a4, c3, r4);
-            self.a9 = _mm_ternarylogic_epi64::<0x96>(self.a9, c3, r4);
-            self.a14 = _mm_ternarylogic_epi64::<0x96>(self.a14, c3, r4);
-            self.a19 = _mm_ternarylogic_epi64::<0x96>(self.a19, c3, r4);
-            self.a24 = _mm_ternarylogic_epi64::<0x96>(self.a24, c3, r4);
-            let b0 = _mm_rol_epi64::<0>(self.a0);
-            let b10 = _mm_rol_epi64::<1>(self.a1);
-            let b20 = _mm_rol_epi64::<62>(self.a2);
-            let b5 = _mm_rol_epi64::<28>(self.a3);
-            let b15 = _mm_rol_epi64::<27>(self.a4);
-            let b16 = _mm_rol_epi64::<36>(self.a5);
-            let b1 = _mm_rol_epi64::<44>(self.a6);
-            let b11 = _mm_rol_epi64::<6>(self.a7);
-            let b21 = _mm_rol_epi64::<55>(self.a8);
-            let b6 = _mm_rol_epi64::<20>(self.a9);
-            let b7 = _mm_rol_epi64::<3>(self.a10);
-            let b17 = _mm_rol_epi64::<10>(self.a11);
-            let b2 = _mm_rol_epi64::<43>(self.a12);
-            let b12 = _mm_rol_epi64::<25>(self.a13);
-            let b22 = _mm_rol_epi64::<39>(self.a14);
-            let b23 = _mm_rol_epi64::<41>(self.a15);
-            let b8 = _mm_rol_epi64::<45>(self.a16);
-            let b18 = _mm_rol_epi64::<15>(self.a17);
-            let b3 = _mm_rol_epi64::<21>(self.a18);
-            let b13 = _mm_rol_epi64::<8>(self.a19);
-            let b14 = _mm_rol_epi64::<18>(self.a20);
-            let b24 = _mm_rol_epi64::<2>(self.a21);
-            let b9 = _mm_rol_epi64::<61>(self.a22);
-            let b19 = _mm_rol_epi64::<56>(self.a23);
-            let b4 = _mm_rol_epi64::<14>(self.a24);
-            self.a0 = _mm_ternarylogic_epi64::<0xd2>(b0, b1, b2);
-            self.a1 = _mm_ternarylogic_epi64::<0xd2>(b1, b2, b3);
-            self.a2 = _mm_ternarylogic_epi64::<0xd2>(b2, b3, b4);
-            self.a3 = _mm_ternarylogic_epi64::<0xd2>(b3, b4, b0);
-            self.a4 = _mm_ternarylogic_epi64::<0xd2>(b4, b0, b1);
-            self.a5 = _mm_ternarylogic_epi64::<0xd2>(b5, b6, b7);
-            self.a6 = _mm_ternarylogic_epi64::<0xd2>(b6, b7, b8);
-            self.a7 = _mm_ternarylogic_epi64::<0xd2>(b7, b8, b9);
-            self.a8 = _mm_ternarylogic_epi64::<0xd2>(b8, b9, b5);
-            self.a9 = _mm_ternarylogic_epi64::<0xd2>(b9, b5, b6);
-            self.a10 = _mm_ternarylogic_epi64::<0xd2>(b10, b11, b12);
-            self.a11 = _mm_ternarylogic_epi64::<0xd2>(b11, b12, b13);
-            self.a12 = _mm_ternarylogic_epi64::<0xd2>(b12, b13, b14);
-            self.a13 = _mm_ternarylogic_epi64::<0xd2>(b13, b14, b10);
-            self.a14 = _mm_ternarylogic_epi64::<0xd2>(b14, b10, b11);
-            self.a15 = _mm_ternarylogic_epi64::<0xd2>(b15, b16, b17);
-            self.a16 = _mm_ternarylogic_epi64::<0xd2>(b16, b17, b18);
-            self.a17 = _mm_ternarylogic_epi64::<0xd2>(b17, b18, b19);
-            self.a18 = _mm_ternarylogic_epi64::<0xd2>(b18, b19, b15);
-            self.a19 = _mm_ternarylogic_epi64::<0xd2>(b19, b15, b16);
-            self.a20 = _mm_ternarylogic_epi64::<0xd2>(b20, b21, b22);
-            self.a21 = _mm_ternarylogic_epi64::<0xd2>(b21, b22, b23);
-            self.a22 = _mm_ternarylogic_epi64::<0xd2>(b22, b23, b24);
-            self.a23 = _mm_ternarylogic_epi64::<0xd2>(b23, b24, b20);
-            self.a24 = _mm_ternarylogic_epi64::<0xd2>(b24, b20, b21);
-            self.a0 = _mm_xor_si128(self.a0, _mm_set1_epi64x(rc as i64));
+            xmm_round_rows!(self, rc, 5);
         }
+    }
+
+    #[inline(always)]
+    unsafe fn permute_rows<const ROWS: usize>(&mut self) {
+        for &rc in &RC[..23] {
+            xmm_round_rows!(self, rc, 5);
+        }
+        xmm_round_rows!(self, RC[23], ROWS);
     }
 
     #[inline(always)]
@@ -411,6 +726,11 @@ impl Lanes {
 
     #[inline(always)]
     pub(super) unsafe fn squeeze(&self, output: *mut u8, len: usize) {
+        if len == 32 {
+            _mm_storeu_si128(output.cast(), _mm_unpacklo_epi64(self.a0, self.a1));
+            _mm_storeu_si128(output.add(16).cast(), _mm_unpacklo_epi64(self.a2, self.a3));
+            return;
+        }
         if len > 0 {
             let word = (_mm_cvtsi128_si64(self.a0) as u64).to_le_bytes();
             ptr::copy_nonoverlapping(word.as_ptr(), output, len.min(8));
