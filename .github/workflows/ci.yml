@@ -123,7 +123,7 @@ jobs:
           Types: deb
           URIs: http://archive.ubuntu.com/ubuntu
           Suites: noble
-          Components: universe
+          Components: main universe
           Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
           EOF
           sudo apt-get update
