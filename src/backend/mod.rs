@@ -67,6 +67,12 @@ pub(crate) unsafe fn digest<H: OutputSizeUser, const RATE: usize, const PAD: u8>
 unsafe fn digest_const<H: OutputSizeUser, const RATE: usize, const PAD: u8, const LEN: usize>(
     input: *const u8,
 ) -> Output<H> {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx512f", target_feature = "avx512vl"))]
+    if const { RATE == 136 && PAD == crate::KECCAK && matches!(LEN, 20 | 32 | 64) } {
+        let mut output = MaybeUninit::<Output<H>>::uninit();
+        avx512::Lanes::digest_keccak256_const::<LEN>(input, output.as_mut_ptr().cast());
+        return output.assume_init();
+    }
     #[cfg(target_arch = "x86_64")]
     if runtime::avx512() {
         return runtime::digest_const::<H, RATE, PAD, LEN>(input);

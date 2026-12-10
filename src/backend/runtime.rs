@@ -73,6 +73,11 @@ pub(super) unsafe fn digest_const<
 >(
     input: *const u8,
 ) -> Output<H> {
+    if const { RATE == 136 && PAD == crate::KECCAK && matches!(LEN, 20 | 32 | 64) } {
+        let mut output = MaybeUninit::<Output<H>>::uninit();
+        Lanes::digest_keccak256_const::<LEN>(input, output.as_mut_ptr().cast());
+        return output.assume_init();
+    }
     digest_inline::<H, RATE, PAD>(input, LEN)
 }
 
