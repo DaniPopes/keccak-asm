@@ -205,6 +205,25 @@ jobs:
       - run: cargo test -p keccak-asm --release --all-features --target ${{ matrix.target }}
       - run: cargo clippy -p keccak-asm --all-targets --all-features --target ${{ matrix.target }} -- -Dwarnings
 
+  valgrind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Memcheck catches reads past the end of the input buffers (see
+      # digest_exact_allocations) and uses of uninitialised state in the assembly.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: valgrind -q --error-exitcode=1 --errors-for-leak-kinds=none
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-bin: false
+      - run: cargo test --workspace --release --target x86_64-unknown-linux-gnu
+
   msrv:
     runs-on: ubuntu-latest
     timeout-minutes: 30
