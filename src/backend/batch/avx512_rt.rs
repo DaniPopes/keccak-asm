@@ -74,22 +74,26 @@ const MAX_RATE_WORDS: usize = 18;
 const BUCKETS: usize = 5;
 const ORDERED_MIN: usize = 256;
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn splat(x: u64) -> __m512i {
     _mm512_set1_epi64(x as i64)
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn set(words: [u64; LANES]) -> __m512i {
     transmute(words)
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn get(v: __m512i) -> [u64; LANES] {
     transmute(v)
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn load_transposed(rows: [*const u64; LANES]) -> [__m512i; LANES] {
     let r = rows.map(|row| _mm512_loadu_si512(row.cast()));
     let t0 = _mm512_unpacklo_epi64(r[0], r[1]);
@@ -121,7 +125,8 @@ unsafe fn load_transposed(rows: [*const u64; LANES]) -> [__m512i; LANES] {
 }
 
 /// Balanced 2-level column parity + row-ordered Rho/Pi/Chi (30 `vpternlogq` per round).
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn round<const ROWS: usize>(a: &mut [__m512i; 25], rc: u64) {
     let c0 = _mm512_ternarylogic_epi64::<0x96>(
         _mm512_xor_si512(a[0], a[5]),
@@ -236,14 +241,16 @@ unsafe fn round<const ROWS: usize>(a: &mut [__m512i; 25], rc: u64) {
     ];
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn permute(a: &mut [__m512i; 25]) {
     for &rc in &RC {
         round::<5>(a, rc);
     }
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn permute_out<H: OutputSizeUser>(a: &mut [__m512i; 25]) {
     for &rc in &RC[..23] {
         round::<5>(a, rc);
@@ -257,7 +264,8 @@ unsafe fn permute_out<H: OutputSizeUser>(a: &mut [__m512i; 25]) {
 
 /// Sparse Round 0 + rounds 1..22 + pruned Round 23 for 8-way Keccak-256 of 32-byte inputs.
 /// Uses unnormalized lane order `[0, 2, 1, 3, 4, 6, 5, 7]` to eliminate `vpermutexvar` shuffles.
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn digest_lanes_32b_keccak256(ptrs: [*const u8; LANES], out_base: *mut u8, count: usize) {
     // Load 4x64B pairs via two 32B loads per pair (inputs may be non-contiguous) in
     // [0,1],[2,3],[4,5],[6,7]
@@ -398,7 +406,8 @@ unsafe fn digest_lanes_32b_keccak256(ptrs: [*const u8; LANES], out_base: *mut u8
     state.zeroize();
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn digest_lanes_const<
     H: OutputSizeUser,
     const RATE: usize,
@@ -422,7 +431,8 @@ unsafe fn digest_lanes_const<
     state.zeroize();
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn copy_tail<const RATE: usize>(dst: *mut u8, src: *const u8, len: usize) {
     const { assert!(RATE <= 144) };
     let mask = |start: usize| match len.saturating_sub(start) {
@@ -447,7 +457,8 @@ unsafe fn copy_tail<const RATE: usize>(dst: *mut u8, src: *const u8, len: usize)
     }
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn load_cols<const RATE: usize>(rows: [*const u64; LANES]) -> [__m512i; MAX_RATE_WORDS] {
     let mut cols = [set([0; LANES]); MAX_RATE_WORDS];
     let grouped = RATE / 8 / LANES * LANES;
@@ -543,7 +554,8 @@ impl<const RATE: usize, const PAD: u8, T> Drop for Lanes<'_, RATE, PAD, T> {
 }
 
 impl<const RATE: usize, const PAD: u8, T: AsRef<[u8]>> Lanes<'_, RATE, PAD, T> {
-    #[inline(always)]
+    #[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+    #[inline]
     unsafe fn next_block(&mut self) -> Option<Block> {
         let mut fresh = [0; LANES];
         let mut done = [ptr::null_mut(); LANES];
@@ -587,7 +599,8 @@ impl<const RATE: usize, const PAD: u8, T: AsRef<[u8]>> Lanes<'_, RATE, PAD, T> {
     }
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
+#[inline]
 unsafe fn squeeze<H: OutputSizeUser>(state: &[__m512i; 25], dst: [*mut u8; LANES]) {
     let len = H::OutputSize::USIZE;
     let mut words = [[0; LANES]; 8];
@@ -609,7 +622,7 @@ unsafe fn squeeze<H: OutputSizeUser>(state: &[__m512i; 25], dst: [*mut u8; LANES
     }
 }
 
-#[inline(always)]
+#[target_feature(enable = "avx512f,avx512vl,avx512bw")]
 pub(crate) unsafe fn digest_lanes<
     H: OutputSizeUser,
     const RATE: usize,
