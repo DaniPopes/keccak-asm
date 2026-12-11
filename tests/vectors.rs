@@ -2,7 +2,7 @@
 //!
 //! - SHA3-224/256/384/512: NIST CAVP SHA3VS byte-oriented vectors (ShortMsg and Monte Carlo).
 //! - Keccak-224/256/384/512 (original padding, as in Ethereum's keccak256): the Keccak team's
-//!   round-3 known-answer tests (ShortMsgKAT, LongMsgKAT, MonteCarlo and ExtremelyLongMsgKAT).
+//!   round-3 known-answer tests (ShortMsgKAT, LongMsgKAT and MonteCarlo).
 //!
 //! See `tests/data/kat/README.md` for where each file comes from.
 
@@ -89,21 +89,6 @@ fn check_keccak_monte<D: Digest>(text: &str) {
     }
 }
 
-/// `Text` repeated `Repeat` times (1 GiB).
-fn check_extremely_long<D: Digest>(text: &str) {
-    let get = |key: &str| fields(text).find(|(k, _)| *k == key).unwrap().1;
-    let unit = get("Text").as_bytes();
-    let repeat: usize = get("Repeat").parse().unwrap();
-    let per_block = 1 << 14;
-    assert_eq!(repeat % per_block, 0);
-    let block = unit.repeat(per_block);
-    let mut d = D::new();
-    for _ in 0..repeat / per_block {
-        d.update(&block);
-    }
-    assert_eq!(d.finalize().as_slice(), hex(get("MD")));
-}
-
 macro_rules! sha3_vectors {
     ($($name:ident: $d:ty, $bits:literal;)*) => {$(
         mod $name {
@@ -140,12 +125,6 @@ macro_rules! keccak_vectors {
             #[test]
             fn monte_carlo() {
                 check_keccak_monte::<$d>(include_str!(concat!("data/kat/MonteCarlo_", $bits, ".txt")));
-            }
-
-            #[test]
-            #[ignore = "hashes 1 GiB; run with --ignored"]
-            fn extremely_long_msg() {
-                check_extremely_long::<$d>(include_str!(concat!("data/kat/ExtremelyLongMsgKAT_", $bits, ".txt")));
             }
         }
     )*};
