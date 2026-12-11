@@ -15,6 +15,9 @@ use simd::*;
 #[cfg(feature = "zeroize")]
 use zeroize::Zeroize;
 
+#[cfg(target_arch = "x86_64")]
+mod avx512_rt;
+
 cfg_if::cfg_if! {
     if #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))] {
         mod avx512;
@@ -42,6 +45,11 @@ pub(crate) fn digest_batch<H: OutputSizeUser, const RATE: usize, const PAD: u8, 
     out: &mut [Output<H>],
 ) {
     assert_eq!(inputs.len(), out.len(), "inputs and out must have the same length");
+    #[cfg(target_arch = "x86_64")]
+    if inputs.len() > 1 && avx512_rt::is_available() {
+        unsafe { avx512_rt::digest_lanes::<H, RATE, PAD, T>(inputs, out) };
+        return;
+    }
     // A vector pass costs a little more than hashing one message alone.
     if LANES == 1 || inputs.len() <= 1 {
         for (input, out) in inputs.iter().zip(out) {
@@ -108,7 +116,7 @@ unsafe fn digest_lanes_const<
             state[i] = set(array::from_fn(|lane| word::<PAD>(ptrs[lane], LEN, RATE, i, tails[lane])));
         }
     });
-    permute(&mut state);
+    permute_out::<H>(&mut state);
     squeeze::<H>(&state, dst);
     #[cfg(feature = "zeroize")]
     state.zeroize();
@@ -408,7 +416,9 @@ unsafe fn permute_out<H: OutputSizeUser>(a: &mut [V; 25]) {
 #[inline(always)]
 unsafe fn permute_rows<const ROWS: usize>(a: &mut [V; 25]) {
     let parity = |a: &[V; 25]| {
-        array::from_fn::<_, 5, _>(|x| xor3(xor3(a[x], a[x + 5], a[x + 10]), a[x + 15], a[x + 20]))
+        array::from_fn::<_, 5, _>(|x| {
+            xor3(xor(a[x], a[x + 5]), xor(a[x + 10], a[x + 15]), a[x + 20])
+        })
     };
     let mut c = parity(a);
     for &rc in &RC[..23] {
