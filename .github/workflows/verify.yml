@@ -1,0 +1,68 @@
+name: Verify
+
+# Proves that the keccak1600-x86_64 __KeccakF1600 cargo builds is equivalent to
+# unpatched cryptogams. See verify/README.md.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - sha3-asm/build.rs
+      - sha3-asm/cryptogams
+      - sha3-asm/patches/keccak1600-x86_64*
+      - verify/**
+      - .github/workflows/verify.yml
+  pull_request:
+    paths:
+      - sha3-asm/build.rs
+      - sha3-asm/cryptogams
+      - sha3-asm/patches/keccak1600-x86_64*
+      - verify/**
+      - .github/workflows/verify.yml
+  workflow_dispatch:
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  keccak1600-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build sha3-asm
+        id: build
+        run: |
+          out=$(cargo build -p sha3-asm --target x86_64-unknown-linux-gnu --message-format=json \
+            | jq -r 'select(.reason == "build-script-executed" and (.package_id | test("sha3-asm"))) | .out_dir')
+          test -f "$out/keccak1600-x86_64.S" || { echo "::error::build did not select keccak1600-x86_64.pl"; exit 1; }
+          echo "lib=${out#"$PWD"/}/libkeccak.a" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build toolchain image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: verify
+          tags: keccak-verify
+          load: true
+          cache-from: type=gha,scope=keccak-verify
+          cache-to: type=gha,scope=keccak-verify,mode=max
+      - name: Prove
+        run: |
+          mkdir -p "$RUNNER_TEMP/verify"
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/verify:/work" -w /src keccak-verify \
+            python verify/prove.py --candidate "$LIB" --work /work
+        env:
+          LIB: ${{ steps.build.outputs.lib }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: verify-work
+          path: ${{ runner.temp }}/verify
+          retention-days: 7

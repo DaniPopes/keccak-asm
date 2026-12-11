@@ -1,0 +1,42 @@
+diff --git a/model/regs.sail b/model/regs.sail
+index c2704c8..7b99100 100644
+--- a/model/regs.sail
++++ b/model/regs.sail
+@@ -590,7 +590,7 @@ register Final_result : bits(128) = zeros()
+ // 0x7000.  The splice file routes phys_read/phys_write here so that a
+ // load at a concrete address is a shared symbolic input.  Unused by the
+ // emulator.
+-register mem_window : bits(2048)
++register mem_window : bits(8192)
+ 
+ // RIP-relative fixup state: when modrm_rm sees mod=00 rm=101 (RIP+disp32),
+ // it saves decode_pos after consuming the displacement bytes. If the
+diff --git a/verify/splice_ours.sail b/verify/splice_ours.sail
+index 1d9f547..eec652f 100644
+--- a/verify/splice_ours.sail
++++ b/verify/splice_ours.sail
+@@ -20,13 +20,13 @@ val isla_write_mem = impure "platform_write_mem"
+ // (Size parameter 'n is in bits, matching paging.sail.)
+ function phys_read(n, addr) = {
+   let off = unsigned(addr - 0x0000000000007000);
+-  assert(off < 256 & 8 * off + n <= 2048, "load outside the symbolic memory window");
++  assert(off < 1024 & 8 * off + n <= 8192, "load outside the symbolic memory window");
+   mem_window[(8 * off + n - 1) .. (8 * off)]
+ }
+ 
+ function phys_write(n, addr, data) = {
+   let off = unsigned(addr - 0x0000000000007000);
+-  assert(off < 256 & 8 * off + n <= 2048, "store outside the symbolic memory window");
++  assert(off < 1024 & 8 * off + n <= 8192, "store outside the symbolic memory window");
+   mem_window[(8 * off + n - 1) .. (8 * off)] = data
+ }
+ 
+diff --git a/verify/x86_config_ours.toml b/verify/x86_config_ours.toml
+index 6f7e40f..7406c23 100644
+--- a/verify/x86_config_ours.toml
++++ b/verify/x86_config_ours.toml
+@@ -37,3 +37,4 @@ cur_mode = "LongMode"
+ cur_cpl = "0 : %i64"
+ rip_rel_pending = "false"
+ rip_rel_disp = "0x0000000000000000"
++CR4 = "0x0000000000000000"
