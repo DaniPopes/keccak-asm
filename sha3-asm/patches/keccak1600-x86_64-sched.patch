@@ -1,0 +1,1064 @@
+--- a/keccak1600-x86_64.pl
++++ b/keccak1600-x86_64.pl
+@@ -80,260 +80,778 @@
+ .type	__KeccakF1600,\@abi-omnipotent
+ .align	32
+ __KeccakF1600:
+-	mov	$A[4][0](%rdi),@C[0]
+-	mov	$A[4][1](%rdi),@C[1]
+-	mov	$A[4][2](%rdi),@C[2]
+-	mov	$A[4][3](%rdi),@C[3]
+-	mov	$A[4][4](%rdi),@C[4]
++# Two statically scheduled rounds. No run-time dispatch or buffer swap.
++	mov	60(%rdi),%rax
++	mov	68(%rdi),%rbx
++	mov	76(%rdi),%rcx
++	mov	84(%rdi),%rdx
++	mov	92(%rdi),%rbp
+ 	jmp	.Loop
+ 
+-.align	32
++.align	64
+ .Loop:
+-	mov	$A[0][0](%rdi),@D[0]
+-	mov	$A[1][1](%rdi),@D[1]
+-	mov	$A[2][2](%rdi),@D[2]
+-	mov	$A[3][3](%rdi),@D[3]
+-
+-	xor	$A[0][2](%rdi),@C[2]
+-	xor	$A[0][3](%rdi),@C[3]
+-	xor	@D[0],         @C[0]
+-	xor	$A[0][1](%rdi),@C[1]
+-	 xor	$A[1][2](%rdi),@C[2]
+-	 xor	$A[1][0](%rdi),@C[0]
+-	mov	@C[4],@D[4]
+-	xor	$A[0][4](%rdi),@C[4]
+-
+-	xor	@D[2],         @C[2]
+-	xor	$A[2][0](%rdi),@C[0]
+-	 xor	$A[1][3](%rdi),@C[3]
+-	 xor	@D[1],         @C[1]
+-	 xor	$A[1][4](%rdi),@C[4]
+-
+-	xor	$A[3][2](%rdi),@C[2]
+-	xor	$A[3][0](%rdi),@C[0]
+-	 xor	$A[2][3](%rdi),@C[3]
+-	 xor	$A[2][1](%rdi),@C[1]
+-	 xor	$A[2][4](%rdi),@C[4]
+-
+-	mov	@C[2],@T[0]
+-	rol	\$1,@C[2]
+-	xor	@C[0],@C[2]		# D[1] = ROL64(C[2], 1) ^ C[0]
+-	 xor	@D[3],         @C[3]
+-
+-	rol	\$1,@C[0]
+-	xor	@C[3],@C[0]		# D[4] = ROL64(C[0], 1) ^ C[3]
+-	 xor	$A[3][1](%rdi),@C[1]
+-
+-	rol	\$1,@C[3]
+-	xor	@C[1],@C[3]		# D[2] = ROL64(C[3], 1) ^ C[1]
+-	 xor	$A[3][4](%rdi),@C[4]
+-
+-	rol	\$1,@C[1]
+-	xor	@C[4],@C[1]		# D[0] = ROL64(C[1], 1) ^ C[4]
+-
+-	rol	\$1,@C[4]
+-	xor	@T[0],@C[4]		# D[3] = ROL64(C[4], 1) ^ C[2]
+-___
+-	(@D[0..4], @C) = (@C[1..4,0], @D);
+-$code.=<<___;
+-	xor	@D[1],@C[1]
+-	xor	@D[2],@C[2]
+-	rol	\$$rhotates[1][1],@C[1]
+-	xor	@D[3],@C[3]
+-	xor	@D[4],@C[4]
+-	rol	\$$rhotates[2][2],@C[2]
+-	xor	@D[0],@C[0]
+-	 mov	@C[1],@T[0]
+-	rol	\$$rhotates[3][3],@C[3]
+-	 or	@C[2],@C[1]
+-	 xor	@C[0],@C[1]		#           C[0] ^ ( C[1] | C[2])
+-	rol	\$$rhotates[4][4],@C[4]
+-
+-	 xor	($iotas),@C[1]
+-	 lea	8($iotas),$iotas
+-
+-	mov	@C[4],@T[1]
+-	and	@C[3],@C[4]
+-	 mov	@C[1],$A[0][0](%rsi)	# R[0][0] = C[0] ^ ( C[1] | C[2]) ^ iotas[i]
+-	xor	@C[2],@C[4]		#           C[2] ^ ( C[4] & C[3])
+-	not	@C[2]
+-	mov	@C[4],$A[0][2](%rsi)	# R[0][2] = C[2] ^ ( C[4] & C[3])
+-
+-	or	@C[3],@C[2]
+-	  mov	$A[4][2](%rdi),@C[4]
+-	xor	@T[0],@C[2]		#           C[1] ^ (~C[2] | C[3])
+-	mov	@C[2],$A[0][1](%rsi)	# R[0][1] = C[1] ^ (~C[2] | C[3])
+-
+-	and	@C[0],@T[0]
+-	  mov	$A[1][4](%rdi),@C[1]
+-	xor	@T[1],@T[0]		#           C[4] ^ ( C[1] & C[0])
+-	  mov	$A[2][0](%rdi),@C[2]
+-	mov	@T[0],$A[0][4](%rsi)	# R[0][4] = C[4] ^ ( C[1] & C[0])
+-
+-	or	@C[0],@T[1]
+-	  mov	$A[0][3](%rdi),@C[0]
+-	xor	@C[3],@T[1]		#           C[3] ^ ( C[4] | C[0])
+-	  mov	$A[3][1](%rdi),@C[3]
+-	mov	@T[1],$A[0][3](%rsi)	# R[0][3] = C[3] ^ ( C[4] | C[0])
+-
+-
+-	xor	@D[3],@C[0]
+-	xor	@D[2],@C[4]
+-	rol	\$$rhotates[0][3],@C[0]
+-	xor	@D[1],@C[3]
+-	xor	@D[4],@C[1]
+-	rol	\$$rhotates[4][2],@C[4]
+-	rol	\$$rhotates[3][1],@C[3]
+-	xor	@D[0],@C[2]
+-	rol	\$$rhotates[1][4],@C[1]
+-	 mov	@C[0],@T[0]
+-	 or	@C[4],@C[0]
+-	rol	\$$rhotates[2][0],@C[2]
+-
+-	xor	@C[3],@C[0]		#           C[3] ^ (C[0] |  C[4])
+-	mov	@C[0],$A[1][3](%rsi)	# R[1][3] = C[3] ^ (C[0] |  C[4])
+-
+-	mov	@C[1],@T[1]
+-	and	@T[0],@C[1]
+-	  mov	$A[0][1](%rdi),@C[0]
+-	xor	@C[4],@C[1]		#           C[4] ^ (C[1] &  C[0])
+-	not	@C[4]
+-	mov	@C[1],$A[1][4](%rsi)	# R[1][4] = C[4] ^ (C[1] &  C[0])
+-
+-	or	@C[3],@C[4]
+-	  mov	$A[1][2](%rdi),@C[1]
+-	xor	@C[2],@C[4]		#           C[2] ^ (~C[4] | C[3])
+-	mov	@C[4],$A[1][2](%rsi)	# R[1][2] = C[2] ^ (~C[4] | C[3])
+-
+-	and	@C[2],@C[3]
+-	  mov	$A[4][0](%rdi),@C[4]
+-	xor	@T[1],@C[3]		#           C[1] ^ (C[3] &  C[2])
+-	mov	@C[3],$A[1][1](%rsi)	# R[1][1] = C[1] ^ (C[3] &  C[2])
+-
+-	or	@C[2],@T[1]
+-	  mov	$A[2][3](%rdi),@C[2]
+-	xor	@T[0],@T[1]		#           C[0] ^ (C[1] |  C[2])
+-	  mov	$A[3][4](%rdi),@C[3]
+-	mov	@T[1],$A[1][0](%rsi)	# R[1][0] = C[0] ^ (C[1] |  C[2])
+-
+-
+-	xor	@D[3],@C[2]
+-	xor	@D[4],@C[3]
+-	rol	\$$rhotates[2][3],@C[2]
+-	xor	@D[2],@C[1]
+-	rol	\$$rhotates[3][4],@C[3]
+-	xor	@D[0],@C[4]
+-	rol	\$$rhotates[1][2],@C[1]
+-	xor	@D[1],@C[0]
+-	rol	\$$rhotates[4][0],@C[4]
+-	 mov	@C[2],@T[0]
+-	 and	@C[3],@C[2]
+-	rol	\$$rhotates[0][1],@C[0]
+-
+-	not	@C[3]
+-	xor	@C[1],@C[2]		#            C[1] ^ ( C[2] & C[3])
+-	mov	@C[2],$A[2][1](%rsi)	# R[2][1] =  C[1] ^ ( C[2] & C[3])
+-
+-	mov	@C[4],@T[1]
+-	and	@C[3],@C[4]
+-	  mov	$A[2][1](%rdi),@C[2]
+-	xor	@T[0],@C[4]		#            C[2] ^ ( C[4] & ~C[3])
+-	mov	@C[4],$A[2][2](%rsi)	# R[2][2] =  C[2] ^ ( C[4] & ~C[3])
+-
+-	or	@C[1],@T[0]
+-	  mov	$A[4][3](%rdi),@C[4]
+-	xor	@C[0],@T[0]		#            C[0] ^ ( C[2] | C[1])
+-	mov	@T[0],$A[2][0](%rsi)	# R[2][0] =  C[0] ^ ( C[2] | C[1])
+-
+-	and	@C[0],@C[1]
+-	xor	@T[1],@C[1]		#            C[4] ^ ( C[1] & C[0])
+-	mov	@C[1],$A[2][4](%rsi)	# R[2][4] =  C[4] ^ ( C[1] & C[0])
+-
+-	or	@C[0],@T[1]
+-	  mov	$A[1][0](%rdi),@C[1]
+-	xor	@C[3],@T[1]		#           ~C[3] ^ ( C[0] | C[4])
+-	  mov	$A[3][2](%rdi),@C[3]
+-	mov	@T[1],$A[2][3](%rsi)	# R[2][3] = ~C[3] ^ ( C[0] | C[4])
+-
+-
+-	mov	$A[0][4](%rdi),@C[0]
+-
+-	xor	@D[1],@C[2]
+-	xor	@D[2],@C[3]
+-	rol	\$$rhotates[2][1],@C[2]
+-	xor	@D[0],@C[1]
+-	rol	\$$rhotates[3][2],@C[3]
+-	xor	@D[3],@C[4]
+-	rol	\$$rhotates[1][0],@C[1]
+-	xor	@D[4],@C[0]
+-	rol	\$$rhotates[4][3],@C[4]
+-	 mov	@C[2],@T[0]
+-	 or	@C[3],@C[2]
+-	rol	\$$rhotates[0][4],@C[0]
+-
+-	not	@C[3]
+-	xor	@C[1],@C[2]		#            C[1] ^ ( C[2] | C[3])
+-	mov	@C[2],$A[3][1](%rsi)	# R[3][1] =  C[1] ^ ( C[2] | C[3])
+-
+-	mov	@C[4],@T[1]
+-	or	@C[3],@C[4]
+-	xor	@T[0],@C[4]		#            C[2] ^ ( C[4] | ~C[3])
+-	mov	@C[4],$A[3][2](%rsi)	# R[3][2] =  C[2] ^ ( C[4] | ~C[3])
+-
+-	and	@C[1],@T[0]
+-	xor	@C[0],@T[0]		#            C[0] ^ ( C[2] & C[1])
+-	mov	@T[0],$A[3][0](%rsi)	# R[3][0] =  C[0] ^ ( C[2] & C[1])
+-
+-	or	@C[0],@C[1]
+-	xor	@T[1],@C[1]		#            C[4] ^ ( C[1] | C[0])
+-	mov	@C[1],$A[3][4](%rsi)	# R[3][4] =  C[4] ^ ( C[1] | C[0])
+-
+-	and	@T[1],@C[0]
+-	xor	@C[3],@C[0]		#           ~C[3] ^ ( C[0] & C[4])
+-	mov	@C[0],$A[3][3](%rsi)	# R[3][3] = ~C[3] ^ ( C[0] & C[4])
+-
+-
+-	xor	$A[0][2](%rdi),@D[2]
+-	xor	$A[1][3](%rdi),@D[3]
+-	rol	\$$rhotates[0][2],@D[2]
+-	xor	$A[4][1](%rdi),@D[1]
+-	rol	\$$rhotates[1][3],@D[3]
+-	xor	$A[2][4](%rdi),@D[4]
+-	rol	\$$rhotates[4][1],@D[1]
+-	xor	$A[3][0](%rdi),@D[0]
+-	xchg	%rsi,%rdi
+-	rol	\$$rhotates[2][4],@D[4]
+-	rol	\$$rhotates[3][0],@D[0]
+-___
+-	@C = @D[2..4,0,1];
+-$code.=<<___;
+-	mov	@C[0],@T[0]
+-	and	@C[1],@C[0]
+-	not	@C[1]
+-	xor	@C[4],@C[0]		#            C[4] ^ ( C[0] & C[1])
+-	mov	@C[0],$A[4][4](%rdi)	# R[4][4] =  C[4] ^ ( C[0] & C[1])
+-
+-	mov	@C[2],@T[1]
+-	and	@C[1],@C[2]
+-	xor	@T[0],@C[2]		#            C[0] ^ ( C[2] & ~C[1])
+-	mov	@C[2],$A[4][0](%rdi)	# R[4][0] =  C[0] ^ ( C[2] & ~C[1])
+-
+-	or	@C[4],@T[0]
+-	xor	@C[3],@T[0]		#            C[3] ^ ( C[0] | C[4])
+-	mov	@T[0],$A[4][3](%rdi)	# R[4][3] =  C[3] ^ ( C[0] | C[4])
+-
+-	and	@C[3],@C[4]
+-	xor	@T[1],@C[4]		#            C[2] ^ ( C[4] & C[3])
+-	mov	@C[4],$A[4][2](%rdi)	# R[4][2] =  C[2] ^ ( C[4] & C[3])
+-
+-	or	@T[1],@C[3]
+-	xor	@C[1],@C[3]		#           ~C[1] ^ ( C[2] | C[3])
+-	mov	@C[3],$A[4][1](%rdi)	# R[4][1] = ~C[1] ^ ( C[2] | C[3])
+-
+-	mov	@C[0],@C[1]		# harmonize with the loop top
+-	mov	@T[0],@C[0]
+-
+-	test	\$255,$iotas
++___
++# Two rounds per iteration: A -> T -> A. No instruction consumes the
++# rotate flags, so ROR 63 can replace ROL 1 (one fewer uop on Ice Lake
++# and Sapphire Rapids). Use the Cargo target, not the build host.
++my $bmi1 = ($ENV{CARGO_CFG_TARGET_FEATURE} // "") =~ /(?:^|,)bmi1(?:,|$)/;
++my $complement = $bmi1 ? "" : <<___;
++	notq	$A[0][1](%rdi)
++	notq	$A[0][2](%rdi)
++	notq	$A[1][3](%rdi)
++	notq	$A[2][2](%rdi)
++	notq	$A[3][2](%rdi)
++	notq	$A[4][0](%rdi)
++___
++
++if ($bmi1) {
++    # ANDN computes (~b & c) directly in chi. Keep all lanes in their
++    # ordinary representation, including in the absorb loop. The carried
++    # last row moves from rax/rbx/rcx/rdx/rbp to r8..r12 and back.
++    $code.=<<'___';
++	mov	-52(%rdi),%r9
++	mov	-4(%rdi),%r10
++	xor	-76(%rdi),%rdx
++	mov	-100(%rdi),%r8
++	xor	%r8,%rax
++	xor	-84(%rdi),%rcx
++	xor	-60(%rdi),%rax
++	xor	-20(%rdi),%rax
++	xor	-44(%rdi),%rcx
++	mov	%rbp,%r12
++	xor	-68(%rdi),%rbp
++	mov	44(%rdi),%r11
++	xor	%r10,%rcx
++	xor	36(%rdi),%rcx
++	mov	%rcx,%r13
++	xor	-36(%rdi),%rdx
++	ror	$63,%rcx
++	xor	-92(%rdi),%rbx
++	xor	20(%rdi),%rax
++	xor	%r9,%rbx
++	xor	-12(%rdi),%rbx
++	xor	%rax,%rcx
++	xor	-28(%rdi),%rbp
++	xor	12(%rdi),%rbp
++	ror	$63,%rax
++	xor	4(%rdi),%rdx
++	xor	%r11,%rdx
++	xor	%rdx,%rax
++	xor	28(%rdi),%rbx
++	xor	52(%rdi),%rbp
++	ror	$63,%rdx
++	xor	%rbx,%rdx
++	ror	$63,%rbx
++	xor	%rbp,%rbx
++	ror	$63,%rbp
++	xor	%r13,%rbp
++	xor	%rcx,%r9
++	rol	$44,%r9
++	xor	%rdx,%r10
++	rol	$43,%r10
++	xor	%rbp,%r11
++	rol	$21,%r11
++	xor	%rbx,%r8
++	andn	%r11,%r10,%r14
++	xor	%rax,%r12
++	rol	$14,%r12
++	andn	%r10,%r9,%r13
++	xor	%r8,%r13
++	xor	(%r15),%r13
++	mov	%r13,-100(%rsi)
++	andn	%r12,%r11,%r13
++	xor	%r13,%r10
++	mov	%r10,-84(%rsi)
++	andn	%r8,%r12,%r13
++	xor	%r13,%r11
++	mov	%r11,-76(%rsi)
++	andn	%r9,%r8,%r13
++	xor	%r13,%r12
++	xor	%r9,%r14
++	mov	%r14,-92(%rsi)
++	mov	-76(%rdi),%r8
++	xor	%rbp,%r8
++	rol	$28,%r8
++	mov	-28(%rdi),%r9
++	xor	%rax,%r9
++	mov	-20(%rdi),%r10
++	rol	$20,%r9
++	xor	%rbx,%r10
++	mov	28(%rdi),%r11
++	mov	%r12,-68(%rsi)
++	rol	$3,%r10
++	xor	%rcx,%r11
++	rol	$45,%r11
++	mov	76(%rdi),%r12
++	xor	%rdx,%r12
++	rol	$61,%r12
++	andn	%r11,%r10,%r13
++	andn	%r12,%r11,%r14
++	xor	%r9,%r13
++	mov	%r13,-52(%rsi)
++	andn	%r8,%r12,%r13
++	xor	%r13,%r11
++	mov	%r11,-36(%rsi)
++	andn	%r9,%r8,%r13
++	xor	%r13,%r12
++	mov	%r12,-28(%rsi)
++	andn	%r10,%r9,%r13
++	xor	%r13,%r8
++	mov	%r8,-60(%rsi)
++	xor	%r10,%r14
++	mov	%r14,-44(%rsi)
++	mov	-92(%rdi),%r8
++	xor	%rcx,%r8
++	ror	$63,%r8
++	mov	-44(%rdi),%r9
++	xor	%rdx,%r9
++	rol	$6,%r9
++	mov	4(%rdi),%r10
++	xor	%rbp,%r10
++	rol	$25,%r10
++	mov	52(%rdi),%r11
++	xor	%rax,%r11
++	mov	60(%rdi),%r12
++	xor	%rbx,%r12
++	rol	$8,%r11
++	rol	$18,%r12
++	andn	%r8,%r12,%r14
++	andn	%r12,%r11,%r13
++	xor	%r10,%r13
++	mov	%r13,-4(%rsi)
++	andn	%r9,%r8,%r13
++	xor	%r13,%r12
++	mov	%r12,12(%rsi)
++	andn	%r10,%r9,%r13
++	xor	%r13,%r8
++	mov	%r8,-20(%rsi)
++	andn	%r11,%r10,%r13
++	xor	%r13,%r9
++	mov	%r9,-12(%rsi)
++	xor	%r11,%r14
++	mov	-12(%rdi),%r10
++	mov	-68(%rdi),%r8
++	xor	%rax,%r8
++	rol	$27,%r8
++	mov	%r14,4(%rsi)
++	mov	-60(%rdi),%r9
++	xor	%rbx,%r9
++	rol	$36,%r9
++	mov	36(%rdi),%r11
++	xor	%rcx,%r10
++	rol	$10,%r10
++	mov	84(%rdi),%r12
++	xor	%rdx,%r11
++	rol	$15,%r11
++	xor	%rbp,%r12
++	rol	$56,%r12
++	andn	%r8,%r12,%r13
++	xor	%r11,%r13
++	andn	%r9,%r8,%r14
++	mov	%r13,44(%rsi)
++	andn	%r10,%r9,%r13
++	xor	%r13,%r8
++	mov	%r8,20(%rsi)
++	andn	%r11,%r10,%r13
++	xor	%r13,%r9
++	andn	%r12,%r11,%r13
++	mov	%r9,28(%rsi)
++	xor	%r13,%r10
++	xor	-84(%rdi),%rdx
++	mov	%r10,36(%rsi)
++	xor	%r12,%r14
++	rol	$62,%rdx
++	xor	-36(%rdi),%rbp
++	rol	$55,%rbp
++	xor	12(%rdi),%rax
++	rol	$39,%rax
++	xor	20(%rdi),%rbx
++	xor	68(%rdi),%rcx
++	rol	$2,%rcx
++	rol	$41,%rbx
++	andn	%rbp,%rdx,%r12
++	andn	%rax,%rbp,%r8
++	andn	%rdx,%rcx,%r11
++	andn	%rbx,%rax,%r9
++	andn	%rcx,%rbx,%r10
++	xor	%rcx,%r12
++	mov	%r12,92(%rsi)
++	xor	%rax,%r10
++	xor	%rdx,%r8
++	xor	%rbp,%r9
++	mov	%r10,76(%rsi)
++	mov	%r8,60(%rsi)
++	mov	%r9,68(%rsi)
++	xor	%rbx,%r11
++	mov	%r11,84(%rsi)
++	mov	-52(%rsi),%rbx
++	mov	-4(%rsi),%rcx
++	xor	-84(%rsi),%r10
++	mov	-100(%rsi),%rax
++	xor	-76(%rsi),%r11
++	xor	%rax,%r8
++	xor	-60(%rsi),%r8
++	xor	-44(%rsi),%r10
++	mov	%r14,52(%rsi)
++	mov	%r12,%rbp
++	xor	-68(%rsi),%r12
++	xor	-92(%rsi),%r9
++	xor	-20(%rsi),%r8
++	mov	44(%rsi),%rdx
++	xor	%rcx,%r10
++	xor	36(%rsi),%r10
++	mov	%r10,%r13
++	xor	-36(%rsi),%r11
++	ror	$63,%r10
++	xor	20(%rsi),%r8
++	xor	%rbx,%r9
++	xor	-12(%rsi),%r9
++	xor	%r8,%r10
++	xor	-28(%rsi),%r12
++	xor	4(%rsi),%r11
++	ror	$63,%r8
++	xor	12(%rsi),%r12
++	xor	%rdx,%r11
++	xor	%r11,%r8
++	ror	$63,%r11
++	xor	52(%rsi),%r12
++	xor	28(%rsi),%r9
++	xor	%r9,%r11
++	ror	$63,%r9
++	xor	%r10,%rbx
++	xor	%r12,%r9
++	ror	$63,%r12
++	rol	$44,%rbx
++	xor	%r13,%r12
++	xor	%r11,%rcx
++	xor	%r12,%rdx
++	rol	$21,%rdx
++	xor	%r9,%rax
++	xor	%r8,%rbp
++	rol	$14,%rbp
++	rol	$43,%rcx
++	andn	%rdx,%rcx,%r13
++	andn	%rbp,%rdx,%r14
++	xor	%rbx,%r13
++	mov	%r13,-92(%rdi)
++	andn	%rax,%rbp,%r13
++	xor	%r13,%rdx
++	andn	%rbx,%rax,%r13
++	xor	%r13,%rbp
++	andn	%rcx,%rbx,%r13
++	mov	%rbp,-68(%rdi)
++	xor	%r13,%rax
++	xor	8(%r15),%rax
++	xor	%rcx,%r14
++	mov	%rdx,-76(%rdi)
++	mov	%rax,-100(%rdi)
++	mov	%r14,-84(%rdi)
++	mov	28(%rsi),%rdx
++	mov	-76(%rsi),%rax
++	xor	%r12,%rax
++	rol	$28,%rax
++	mov	-28(%rsi),%rbx
++	xor	%r8,%rbx
++	rol	$20,%rbx
++	mov	-20(%rsi),%rcx
++	xor	%r9,%rcx
++	rol	$3,%rcx
++	mov	76(%rsi),%rbp
++	xor	%r11,%rbp
++	xor	%r10,%rdx
++	rol	$61,%rbp
++	rol	$45,%rdx
++	andn	%rax,%rbp,%r14
++	andn	%rbp,%rdx,%r13
++	xor	%rcx,%r13
++	mov	%r13,-44(%rdi)
++	andn	%rbx,%rax,%r13
++	xor	%r13,%rbp
++	mov	%rbp,-28(%rdi)
++	andn	%rcx,%rbx,%r13
++	xor	%r13,%rax
++	mov	%rax,-60(%rdi)
++	andn	%rdx,%rcx,%r13
++	xor	%r13,%rbx
++	mov	%rbx,-52(%rdi)
++	xor	%rdx,%r14
++	mov	%r14,-36(%rdi)
++	mov	-92(%rsi),%rax
++	xor	%r10,%rax
++	ror	$63,%rax
++	mov	-44(%rsi),%rbx
++	xor	%r11,%rbx
++	mov	4(%rsi),%rcx
++	rol	$6,%rbx
++	xor	%r12,%rcx
++	rol	$25,%rcx
++	mov	52(%rsi),%rdx
++	xor	%r8,%rdx
++	rol	$8,%rdx
++	mov	60(%rsi),%rbp
++	xor	%r9,%rbp
++	rol	$18,%rbp
++	andn	%rax,%rbp,%r13
++	xor	%rdx,%r13
++	mov	%r13,4(%rdi)
++	andn	%rbx,%rax,%r14
++	andn	%rcx,%rbx,%r13
++	xor	%r13,%rax
++	mov	%rax,-20(%rdi)
++	andn	%rdx,%rcx,%r13
++	xor	%r13,%rbx
++	mov	%rbx,-12(%rdi)
++	andn	%rbp,%rdx,%r13
++	xor	%r13,%rcx
++	mov	%rcx,-4(%rdi)
++	xor	%rbp,%r14
++	mov	%r14,12(%rdi)
++	mov	-68(%rsi),%rax
++	xor	%r8,%rax
++	rol	$27,%rax
++	mov	-60(%rsi),%rbx
++	xor	%r9,%rbx
++	rol	$36,%rbx
++	mov	-12(%rsi),%rcx
++	xor	%r10,%rcx
++	rol	$10,%rcx
++	mov	36(%rsi),%rdx
++	xor	%r11,%rdx
++	rol	$15,%rdx
++	mov	84(%rsi),%rbp
++	xor	%r12,%rbp
++	rol	$56,%rbp
++	andn	%rbx,%rax,%r13
++	andn	%rcx,%rbx,%r14
++	xor	%rbp,%r13
++	mov	%r13,52(%rdi)
++	andn	%rdx,%rcx,%r13
++	xor	%r13,%rbx
++	andn	%rbp,%rdx,%r13
++	xor	%r13,%rcx
++	andn	%rax,%rbp,%r13
++	mov	%rcx,36(%rdi)
++	xor	%r13,%rdx
++	mov	%rdx,44(%rdi)
++	xor	68(%rsi),%r10
++	xor	%rax,%r14
++	xor	-84(%rsi),%r11
++	xor	12(%rsi),%r8
++	xor	-36(%rsi),%r12
++	mov	%r14,20(%rdi)
++	xor	20(%rsi),%r9
++	rol	$55,%r12
++	rol	$39,%r8
++	mov	%rbx,28(%rdi)
++	rol	$62,%r11
++	rol	$41,%r9
++	rol	$2,%r10
++	andn	%r9,%r8,%rbx
++	andn	%r8,%r12,%rax
++	andn	%r10,%r9,%rcx
++	andn	%r11,%r10,%rdx
++	xor	%r11,%rax
++	xor	%r12,%rbx
++	andn	%r12,%r11,%rbp
++	mov	%rax,60(%rdi)
++	mov	%rbx,68(%rdi)
++	xor	%r8,%rcx
++	mov	%rcx,76(%rdi)
++	xor	%r9,%rdx
++	mov	%rdx,84(%rdi)
++	xor	%r10,%rbp
++	mov	%rbp,92(%rdi)
++___
++} else {
++    # Baseline x86-64 retains the cryptogams lane complementing transform.
++    $code.=<<___;
++	mov	-4(%rdi),%r10
++	xor	-76(%rdi),%rdx
++	mov	-100(%rdi),%r8
++	mov	-52(%rdi),%r9
++	xor	%r8,%rax
++	xor	-60(%rdi),%rax
++	mov	%rbp,%r12
++	xor	-84(%rdi),%rcx
++	xor	-44(%rdi),%rcx
++	xor	-68(%rdi),%rbp
++	xor	-92(%rdi),%rbx
++	mov	44(%rdi),%r11
++	xor	-20(%rdi),%rax
++	xor	%r10,%rcx
++	xor	36(%rdi),%rcx
++	mov	%rcx,%r13
++	xor	-36(%rdi),%rdx
++	ror	\$63,%rcx
++	xor	20(%rdi),%rax
++	xor	%r9,%rbx
++	xor	-12(%rdi),%rbx
++	xor	%rax,%rcx
++	xor	-28(%rdi),%rbp
++	xor	4(%rdi),%rdx
++	ror	\$63,%rax
++	xor	%r11,%rdx
++	xor	12(%rdi),%rbp
++	xor	28(%rdi),%rbx
++	xor	%rdx,%rax
++	ror	\$63,%rdx
++	xor	52(%rdi),%rbp
++	xor	%rbx,%rdx
++	ror	\$63,%rbx
++	xor	%rbp,%rbx
++	ror	\$63,%rbp
++	xor	%r13,%rbp
++	xor	%rdx,%r10
++	xor	%rbp,%r11
++	xor	%rcx,%r9
++	rol	\$43,%r10
++	xor	%rax,%r12
++	rol	\$44,%r9
++	rol	\$21,%r11
++	mov	%r9,%r13
++	xor	%rbx,%r8
++	or	%r10,%r9
++	xor	%r8,%r9
++	rol	\$14,%r12
++	xor	(%r15),%r9
++	mov	%r9,-100(%rsi)
++	mov	%r12,%r14
++	and	%r11,%r12
++	xor	%r10,%r12
++	not	%r10
++	or	%r11,%r10
++	xor	%r13,%r10
++	mov	%r12,-84(%rsi)
++	mov	-28(%rdi),%r9
++	and	%r8,%r13
++	mov	76(%rdi),%r12
++	xor	%r14,%r13
++	mov	%r13,-68(%rsi)
++	mov	%r10,-92(%rsi)
++	mov	-20(%rdi),%r10
++	or	%r8,%r14
++	mov	-76(%rdi),%r8
++	xor	%r11,%r14
++	mov	28(%rdi),%r11
++	mov	%r14,-76(%rsi)
++	xor	%rax,%r9
++	xor	%rbp,%r8
++	rol	\$28,%r8
++	xor	%rdx,%r12
++	rol	\$61,%r12
++	xor	%rcx,%r11
++	rol	\$20,%r9
++	xor	%rbx,%r10
++	rol	\$45,%r11
++	mov	%r8,%r13
++	rol	\$3,%r10
++	or	%r12,%r8
++	xor	%r11,%r8
++	mov	%r8,-36(%rsi)
++	mov	-92(%rdi),%r8
++	mov	%r9,%r14
++	and	%r13,%r9
++	xor	%r12,%r9
++	mov	%r9,-28(%rsi)
++	not	%r12
++	mov	-44(%rdi),%r9
++	or	%r11,%r12
++	and	%r10,%r11
++	xor	%r10,%r12
++	xor	%r14,%r11
++	mov	%r12,-44(%rsi)
++	mov	60(%rdi),%r12
++	or	%r10,%r14
++	mov	%r11,-52(%rsi)
++	xor	%r13,%r14
++	mov	52(%rdi),%r11
++	mov	4(%rdi),%r10
++	xor	%rax,%r11
++	xor	%rbx,%r12
++	mov	%r14,-60(%rsi)
++	xor	%rdx,%r9
++	rol	\$6,%r9
++	rol	\$8,%r11
++	xor	%rbp,%r10
++	xor	%rcx,%r8
++	rol	\$25,%r10
++	mov	%r10,%r13
++	and	%r11,%r10
++	not	%r11
++	rol	\$18,%r12
++	ror	\$63,%r8
++	mov	%r12,%r14
++	xor	%r9,%r10
++	mov	%r10,-12(%rsi)
++	mov	-12(%rdi),%r10
++	and	%r11,%r12
++	xor	%r13,%r12
++	or	%r9,%r13
++	xor	%r8,%r13
++	mov	%r13,-20(%rsi)
++	and	%r8,%r9
++	xor	%r14,%r9
++	mov	%r12,-4(%rsi)
++	mov	84(%rdi),%r12
++	mov	%r9,12(%rsi)
++	or	%r8,%r14
++	mov	-60(%rdi),%r9
++	mov	-68(%rdi),%r8
++	xor	%rcx,%r10
++	xor	%r11,%r14
++	mov	%r14,4(%rsi)
++	xor	%rbx,%r9
++	rol	\$10,%r10
++	xor	%rax,%r8
++	mov	36(%rdi),%r11
++	xor	%rdx,%r11
++	rol	\$15,%r11
++	xor	%rbp,%r12
++	rol	\$56,%r12
++	rol	\$36,%r9
++	xor	-84(%rdi),%rdx
++	mov	%r12,%r14
++	mov	%r10,%r13
++	or	%r11,%r10
++	xor	%r9,%r10
++	not	%r11
++	or	%r11,%r12
++	mov	%r10,28(%rsi)
++	rol	\$27,%r8
++	xor	%r13,%r12
++	and	%r9,%r13
++	mov	%r12,36(%rsi)
++	xor	%r8,%r13
++	xor	12(%rdi),%rax
++	or	%r8,%r9
++	mov	%r13,20(%rsi)
++	xor	%r14,%r9
++	xor	68(%rdi),%rcx
++	mov	%r9,52(%rsi)
++	and	%r14,%r8
++	xor	%r11,%r8
++	xor	-36(%rdi),%rbp
++	mov	%r8,44(%rsi)
++	rol	\$55,%rbp
++	rol	\$62,%rdx
++	rol	\$39,%rax
++	rol	\$2,%rcx
++	xor	20(%rdi),%rbx
++	rol	\$41,%rbx
++	mov	%rbp,%r13
++	and	%rdx,%rbp
++	xor	%rcx,%rbp
++	mov	%rbp,92(%rsi)
++	not	%r13
++	mov	%rax,%r14
++	and	%r13,%rax
++	xor	%rdx,%rax
++	or	%rcx,%rdx
++	xor	%rbx,%rdx
++	mov	%rdx,84(%rsi)
++	and	%rbx,%rcx
++	or	%r14,%rbx
++	xor	%r13,%rbx
++	xor	%r14,%rcx
++	mov	%rcx,76(%rsi)
++	mov	%rax,60(%rsi)
++	mov	-52(%rsi),%r9
++	xor	-84(%rsi),%rcx
++	mov	%rbp,%r12
++	mov	-100(%rsi),%r8
++	xor	-44(%rsi),%rcx
++	mov	%rbx,68(%rsi)
++	mov	44(%rsi),%r11
++	mov	-4(%rsi),%r10
++	xor	%r8,%rax
++	xor	-92(%rsi),%rbx
++	xor	-76(%rsi),%rdx
++	xor	-68(%rsi),%rbp
++	xor	-60(%rsi),%rax
++	xor	%r10,%rcx
++	xor	-20(%rsi),%rax
++	xor	36(%rsi),%rcx
++	xor	20(%rsi),%rax
++	xor	-28(%rsi),%rbp
++	xor	%r9,%rbx
++	xor	12(%rsi),%rbp
++	xor	-36(%rsi),%rdx
++	xor	4(%rsi),%rdx
++	xor	-12(%rsi),%rbx
++	xor	%r11,%rdx
++	xor	28(%rsi),%rbx
++	mov	%rcx,%r13
++	ror	\$63,%rcx
++	xor	%rax,%rcx
++	ror	\$63,%rax
++	xor	%rdx,%rax
++	ror	\$63,%rdx
++	xor	52(%rsi),%rbp
++	xor	%rbx,%rdx
++	xor	%rcx,%r9
++	xor	%rax,%r12
++	ror	\$63,%rbx
++	xor	%rdx,%r10
++	xor	%rbp,%rbx
++	ror	\$63,%rbp
++	xor	%r13,%rbp
++	rol	\$43,%r10
++	rol	\$44,%r9
++	mov	%r9,%r13
++	xor	%rbx,%r8
++	xor	%rbp,%r11
++	or	%r10,%r9
++	rol	\$14,%r12
++	xor	%r8,%r9
++	xor	8(%r15),%r9
++	rol	\$21,%r11
++	mov	%r12,%r14
++	and	%r11,%r12
++	xor	%r10,%r12
++	mov	%r12,-84(%rdi)
++	mov	76(%rsi),%r12
++	not	%r10
++	or	%r11,%r10
++	xor	%r13,%r10
++	mov	%r9,-100(%rdi)
++	mov	-28(%rsi),%r9
++	and	%r8,%r13
++	xor	%r14,%r13
++	or	%r8,%r14
++	mov	%r10,-92(%rdi)
++	mov	%r13,-68(%rdi)
++	mov	-20(%rsi),%r10
++	xor	%r11,%r14
++	xor	%rax,%r9
++	mov	%r14,-76(%rdi)
++	mov	28(%rsi),%r11
++	mov	-76(%rsi),%r8
++	xor	%rbp,%r8
++	xor	%rcx,%r11
++	rol	\$45,%r11
++	xor	%rdx,%r12
++	rol	\$61,%r12
++	rol	\$28,%r8
++	mov	%r8,%r13
++	xor	%rbx,%r10
++	rol	\$3,%r10
++	rol	\$20,%r9
++	or	%r12,%r8
++	xor	%r11,%r8
++	mov	%r8,-36(%rdi)
++	mov	-92(%rsi),%r8
++	mov	%r9,%r14
++	and	%r13,%r9
++	xor	%r12,%r9
++	mov	%r9,-28(%rdi)
++	mov	-44(%rsi),%r9
++	not	%r12
++	or	%r11,%r12
++	xor	%r10,%r12
++	mov	%r12,-44(%rdi)
++	mov	60(%rsi),%r12
++	and	%r10,%r11
++	xor	%r14,%r11
++	mov	%r11,-52(%rdi)
++	or	%r10,%r14
++	mov	52(%rsi),%r11
++	xor	%r13,%r14
++	xor	%rbx,%r12
++	xor	%rcx,%r8
++	xor	%rax,%r11
++	mov	4(%rsi),%r10
++	xor	%rbp,%r10
++	rol	\$25,%r10
++	rol	\$8,%r11
++	xor	%rdx,%r9
++	rol	\$6,%r9
++	mov	%r14,-60(%rdi)
++	mov	%r10,%r13
++	and	%r11,%r10
++	rol	\$18,%r12
++	not	%r11
++	ror	\$63,%r8
++	mov	%r12,%r14
++	and	%r11,%r12
++	xor	%r13,%r12
++	mov	%r12,-4(%rdi)
++	xor	%r9,%r10
++	mov	%r10,-12(%rdi)
++	mov	-12(%rsi),%r10
++	or	%r9,%r13
++	and	%r8,%r9
++	xor	%r8,%r13
++	xor	%r14,%r9
++	mov	%r9,12(%rdi)
++	mov	-60(%rsi),%r9
++	mov	84(%rsi),%r12
++	or	%r8,%r14
++	mov	%r13,-20(%rdi)
++	xor	%r11,%r14
++	mov	36(%rsi),%r11
++	mov	%r14,4(%rdi)
++	xor	%rdx,%r11
++	xor	%rcx,%r10
++	rol	\$10,%r10
++	rol	\$15,%r11
++	xor	%rbp,%r12
++	mov	-68(%rsi),%r8
++	xor	%rax,%r8
++	rol	\$56,%r12
++	xor	%rbx,%r9
++	mov	%r10,%r13
++	rol	\$36,%r9
++	rol	\$27,%r8
++	or	%r11,%r10
++	not	%r11
++	xor	%r9,%r10
++	mov	%r10,28(%rdi)
++	mov	%r12,%r14
++	or	%r11,%r12
++	xor	%r13,%r12
++	and	%r9,%r13
++	xor	%r8,%r13
++	mov	%r12,36(%rdi)
++	xor	-36(%rsi),%rbp
++	xor	-84(%rsi),%rdx
++	mov	%r13,20(%rdi)
++	or	%r8,%r9
++	and	%r14,%r8
++	xor	%r14,%r9
++	mov	%r9,52(%rdi)
++	xor	%r11,%r8
++	xor	12(%rsi),%rax
++	rol	\$55,%rbp
++	mov	%r8,44(%rdi)
++	xor	68(%rsi),%rcx
++	rol	\$39,%rax
++	rol	\$62,%rdx
++	rol	\$2,%rcx
++	mov	%rbp,%r13
++	not	%r13
++	xor	20(%rsi),%rbx
++	mov	%rax,%r14
++	and	%r13,%rax
++	xor	%rdx,%rax
++	mov	%rax,60(%rdi)
++	and	%rdx,%rbp
++	xor	%rcx,%rbp
++	mov	%rbp,92(%rdi)
++	rol	\$41,%rbx
++	or	%rcx,%rdx
++	xor	%rbx,%rdx
++	and	%rbx,%rcx
++	mov	%rdx,84(%rdi)
++	xor	%r14,%rcx
++	mov	%rcx,76(%rdi)
++	or	%r14,%rbx
++	xor	%r13,%rbx
++	mov	%rbx,68(%rdi)
++___
++}
++$code.=<<___;
++	lea	16(%r15),%r15
++	test	\$255,%r15
+ 	jnz	.Loop
+ 
+ 	lea	-192($iotas),$iotas	# rewind iotas
+@@ -366,6 +884,1 @@
+-	notq	$A[0][1](%rdi)
+-	notq	$A[0][2](%rdi)
+-	notq	$A[1][3](%rdi)
+-	notq	$A[2][2](%rdi)
+-	notq	$A[3][2](%rdi)
+-	notq	$A[4][0](%rdi)
++$complement
+@@ -378,6 +891,1 @@
+-	notq	$A[0][1](%rdi)
+-	notq	$A[0][2](%rdi)
+-	notq	$A[1][3](%rdi)
+-	notq	$A[2][2](%rdi)
+-	notq	$A[3][2](%rdi)
+-	notq	$A[4][0](%rdi)
++$complement
+@@ -430,6 +938,1 @@
+-	notq	$A[0][1](%rdi)
+-	notq	$A[0][2](%rdi)
+-	notq	$A[1][3](%rdi)
+-	notq	$A[2][2](%rdi)
+-	notq	$A[3][2](%rdi)
+-	notq	$A[4][0](%rdi)
++$complement
+@@ -469,6 +972,1 @@
+-	notq	$A[0][1](%rdi)
+-	notq	$A[0][2](%rdi)
+-	notq	$A[1][3](%rdi)
+-	notq	$A[2][2](%rdi)
+-	notq	$A[3][2](%rdi)
+-	notq	$A[4][0](%rdi)
++$complement
